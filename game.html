@@ -21,6 +21,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 #gauge { display: flex; gap: 4px; }
 #gauge i { flex: 1; height: 10px; border-radius: 3px; background: #ffffff1c; transition: background .25s; }
 #gauge i.on { background: #7be06a; }
+#dead { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: none; align-items: center; justify-content: center; font-size: 30px; font-weight: 800; letter-spacing: 2px; background: #000a; pointer-events: none; }
 #info { margin-top: 7px; font-size: 12px; opacity: .55; display: flex; justify-content: space-between; }
 </style>
 </head>
@@ -30,10 +31,11 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
   <div id="gauge"></div>
   <div id="info"><span id="grow"></span><span id="ver"></span></div>
 </div>
+<div id="dead">죽었습니다</div>
 <script>
 (() => {
 'use strict';
-const VER = 'm2';
+const VER = 'm3';
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
 const FULL = 5;                                   // 게이지 칸 수 — 다섯 번 먹으면 꽉 찬다
@@ -65,14 +67,27 @@ function mkBit(near) {
   const a = rand(0, TAU), d = near ? rand(SIGHT + 0.5, FAR) : rand(FAR * 0.75, FAR), da = rand(0, TAU), sp = rand(0.02, 0.09);
   return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, r: rand(0.27, 0.33), ph: rand(0, TAU), hue: rand(165, 205) };   // 먹이도 미생물 — 내 크기의 30%쯤
 }
-for (let i = 0; i < COUNT; i++) bits.push(mkBit(true));
+// 큰 놈 — 나와 똑같이 생긴 생명, 크기는 내 2배. 그냥 떠다닌다. 닿으면 내가 빨려 들어간다
+const BIG = 2, BFAR = 11, BCOUNT = 3, DIE = 1.8;
+let bigs = [], dead = 0, eater = null;
+function mkBig(near) {
+  const a = rand(0, TAU), d = near ? rand(SIGHT + BIG + 1.5, BFAR) : rand(BFAR * 0.8, BFAR), da = rand(0, TAU), sp = rand(0.03, 0.1);
+  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, ph: rand(0, TAU), hue: rand(170, 200) };
+}
+function reset() {
+  me.x = me.y = me.vx = me.vy = 0; gauge = 0; grown = 0; glow = 0; dead = 0; eater = null; inside = []; bits = []; bigs = [];
+  for (let i = 0; i < COUNT; i++) bits.push(mkBit(true));
+  for (let i = 0; i < BCOUNT; i++) bigs.push(mkBig(true));
+  $('dead').style.display = 'none';
+}
+reset();
 
 // ───────── 조작: 화면 아래 패드
 const joy = { on: false, id: -1, ox: 0, oy: 0, dx: 0, dy: 0 };
 const keys = {};
 function setJoy(e) { let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy; const m = Math.hypot(dx, dy); if (m > JR) { dx *= JR / m; dy *= JR / m; } joy.dx = dx; joy.dy = dy; }
 cv.addEventListener('pointerdown', (e) => {
-  if (joy.on) return;
+  if (joy.on || dead > 0) return;
   joy.on = true; joy.id = e.pointerId;
   if (Math.hypot(e.clientX - JX, e.clientY - JY) < JR * 1.8) { joy.ox = JX; joy.oy = JY; } else { joy.ox = e.clientX; joy.oy = e.clientY; }   // 패드 밖을 눌러도 거기서부터 끌면 된다
   setJoy(e);
@@ -85,12 +100,28 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 function update(dt) {
   T += dt;
+  for (const b of bigs) { b.x += b.vx * dt; b.y += b.vy * dt; }
+  if (dead > 0) {                                  // 빨려 들어가는 중 — 끝나면 처음부터
+    dead -= dt; const k = Math.min(1, dt * 3); me.x += (eater.x - me.x) * k; me.y += (eater.y - me.y) * k;
+    if (dead <= 0) reset();
+    return;
+  }
   let ix = joy.dx / JR, iy = joy.dy / JR;
   if (keys.a || keys.arrowleft) ix -= 1; if (keys.d || keys.arrowright) ix += 1; if (keys.w || keys.arrowup) iy -= 1; if (keys.s || keys.arrowdown) iy += 1;
   const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
   const k = Math.min(1, dt * 5);
   me.vx += (ix * SPEED - me.vx) * k; me.vy += (iy * SPEED - me.vy) * k;
   me.x += me.vx * dt; me.y += me.vy * dt;
+  for (const b of bigs) {
+    const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy) || 1e-9;
+    if (d < 1 + BIG) {                             // 몸이 닿은 만큼 끌린다. 깊이 0.4쯤부터는 전속력으로도 못 빠져나온다
+      const depth = (1 + BIG - d) / 2, pull = SPEED * (0.35 + 1.6 * depth);
+      me.x += dx / d * pull * dt; me.y += dy / d * pull * dt;
+      if (depth >= 0.95) { dead = DIE; eater = b; joy.on = false; joy.dx = joy.dy = 0; me.vx = me.vy = 0; $('dead').style.display = 'flex'; return; }
+    } else if (d > BFAR * 1.3) b.gone = true;
+  }
+  bigs = bigs.filter((b) => !b.gone);
+  while (bigs.length < BCOUNT) bigs.push(mkBig(false));
   for (const b of bits) {
     b.x += b.vx * dt; b.y += b.vy * dt;
     const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy);
@@ -112,7 +143,8 @@ function blob(x, y, R, hue, t, al) {
   const gr = g.createRadialGradient(x - R * 0.15, y, R * 0.1, x, y, R);
   gr.addColorStop(0, `hsla(${hue},55%,60%,${al})`); gr.addColorStop(0.8, `hsla(${hue},55%,47%,${al})`); gr.addColorStop(1, `hsla(${hue},60%,34%,${al})`);
   g.fillStyle = gr; g.beginPath();
-  for (let i = 0; i < 28; i++) { const a = i / 28 * TAU, r = R * (1 + 0.03 * Math.sin(a * 3 + t * 1.7) + 0.02 * Math.sin(a * 5 - t * 2.3)); if (i) g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); else g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+  const n = R > 80 ? 72 : 28;
+  for (let i = 0; i < n; i++) { const a = i / n * TAU, r = R * (1 + 0.03 * Math.sin(a * 3 + t * 1.7) + 0.02 * Math.sin(a * 5 - t * 2.3)); if (i) g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); else g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
   g.closePath(); g.fill();
 }
 function draw() {
@@ -128,7 +160,8 @@ function draw() {
   }
   // 나 — 동그란 점 하나
   const sp = Math.hypot(me.vx, me.vy), ang = Math.atan2(me.vy, me.vx), st = sp / SPEED * 0.012;
-  g.save(); g.translate(CX, CY); g.rotate(ang); g.scale(1 + st, 1 - st);
+  const ms = dead > 0 ? Math.max(0.05, dead / DIE) : 1;      // 죽을 때는 녹아 사라진다
+  g.save(); g.translate(CX, CY); g.rotate(ang); g.scale((1 + st) * ms, (1 - st) * ms);
   const gr = g.createRadialGradient(-U * 0.15, 0, U * 0.1, 0, 0, U);
   const l = 44 + glow * 9;
   gr.addColorStop(0, `hsl(186,55%,${l + 12}%)`); gr.addColorStop(0.8, `hsl(188,55%,${l}%)`); gr.addColorStop(1, `hsl(190,60%,${l - 12}%)`);
@@ -139,6 +172,11 @@ function draw() {
   for (const p of inside) {                       // 흡수된 조각이 몸 안으로 빨려 들어가며 녹는다
     const e = 1 - p.t, k = 0.25 + 0.75 * e;      // 가장자리에서 몸 안쪽으로 미끄러져 들어오며 흐려진다
     blob(CX + p.x * U * k, CY + p.y * U * k, p.r * U * (0.6 + 0.4 * e), p.hue, T, e * 0.9);
+  }
+  for (const b of bigs) {                         // 큰 놈은 내 위에 겹쳐 그린다 — 들어가면 그 속에 잠긴다
+    const x = CX + (b.x - me.x) * U, y = CY + (b.y - me.y) * U;
+    if (Math.hypot(x - CX, y - CY) > VIS + BIG * U) continue;
+    blob(x, y, BIG * U, b.hue, T * 0.6 + b.ph, 0.8);
   }
   g.restore();
   const eg = g.createRadialGradient(CX, CY, VIS * 0.9, CX, CY, VIS);            // 시야 끝은 어둠으로 번진다
@@ -158,7 +196,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
   update(dt); draw();
 }
-window.__m = { me, get bits() { return bits; }, get gauge() { return gauge; }, get grown() { return grown; } };
+window.__m = { me, get bits() { return bits; }, get gauge() { return gauge; }, get grown() { return grown; }, get bigs() { return bigs; }, get dead() { return dead; } };
 requestAnimationFrame(frame);
 })();
 </script>
