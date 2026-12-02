@@ -29,6 +29,14 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 #again { margin-top: 30px; padding: 14px 44px; border-radius: 30px; border: 0; background: #7be06a; color: #0a1a0c; font-size: 18px; font-weight: 800; opacity: 0; transition: opacity .5s; pointer-events: none; }
 #dead.done #stats, #dead.done #again { opacity: 1; } #dead.done, #dead.done #again { pointer-events: auto; }
 #info { margin-top: 7px; font-size: 12px; opacity: .55; display: flex; justify-content: space-between; }
+#evo { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: #000c; padding: 20px 18px calc(env(safe-area-inset-bottom, 0px) + 20px); box-sizing: border-box; }
+#evo h1 { font-size: 24px; font-weight: 800; margin: 0 0 4px; }
+#evo p { margin: 0 0 14px; font-size: 13px; opacity: .65; }
+#parts { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 7px; overflow-y: auto; }
+#parts button { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-radius: 12px; border: 1.5px solid #2e4650; background: #14222a; color: #fff; font-size: 16px; font-weight: 600; font-family: inherit; }
+#parts button:active { border-color: #7be06a; background: #1c3038; }
+#parts button b { font-size: 14px; font-weight: 800; color: #7be06a; min-width: 22px; text-align: right; }
+#parts button b.zero { color: #ffffff44; }
 </style>
 </head>
 <body>
@@ -37,11 +45,12 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
   <div id="gauge"></div>
   <div id="info"><span id="grow"></span><span id="ver"></span></div>
 </div>
+<div id="evo"><h1>진화</h1><p>강화 포인트 1 — 하나를 고른다</p><div id="parts"></div></div>
 <div id="dead"><h1>죽었습니다</h1><div id="stats"></div><button id="again">다시 시작</button></div>
 <script>
 (() => {
 'use strict';
-const VER = 'm5';
+const VER = 'm6';
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
 const FULL = 5;                                   // 게이지 칸 수 — 다섯 번 먹으면 꽉 찬다
@@ -51,13 +60,14 @@ for (let i = 0; i < FULL; i++) $('gauge').appendChild(document.createElement('i'
 
 const cv = $('cv'), g = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1, U = 1, CX = 0, CY = 0, VIS = 1, JX = 0, JY = 0;
-const SIGHT = 1.57;                               // 시야 = 내 몸 반지름의 1.57배 (m1의 1.43배에서 10% 넓힘)
+const SIGHT = 1.57;                               // 처음 시야 = 내 몸 반지름의 1.57배
+let sight = SIGHT, sightTo = SIGHT;               // 지금 시야 · 가야 할 시야 (진화하면 카메라가 천천히 물러난다)
 const JR = 54;                                    // 조작 패드 반지름(px)
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2.5); W = window.innerWidth; H = window.innerHeight;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
-  U = W * 0.28;                                   // 길이 1 = 내 몸 반지름. 몸 지름이 화면 가로의 56%
-  VIS = U * SIGHT;                                // 시야 반지름(px)
+  VIS = W * 0.28 * SIGHT;                         // 시야 원의 화면 크기(px)는 그대로 — 시야가 넓어지면 그만큼 내가 작아 보인다
+  U = VIS / sight;                                // 길이 1 = 내 몸 반지름
   CX = W / 2; CY = Math.min(H * 0.43, H - VIS - 2 * JR - 70);
   if (CY < VIS + 50) CY = Math.min(H / 2, VIS + 50);
   JX = W / 2; JY = H - JR - 44;
@@ -67,29 +77,55 @@ window.addEventListener('resize', resize); resize();
 // ───────── 상태. 좌표 단위는 내 몸 반지름
 const me = { x: 0, y: 0, vx: 0, vy: 0 };
 const SPEED = 0.9;                                // 초당 몸 반지름 0.9배
-const FAR = 7, COUNT = 15;                        // 내 주변 반지름 7 안에 조각 15개쯤 — 시야에는 어쩌다 하나 걸린다
+// 시야가 넓어지면 생명이 떠 있는 범위도 같이 넓어진다 (밀도는 그대로)
+const far = () => sightTo * 3 + 2.3, count = () => Math.round(15 * (far() / 7) ** 2);
+const bfar = () => sightTo * 4 + 4.7, bcount = () => Math.round(3 * (bfar() / 11) ** 2);
+// 진화 부위. 지금 실제로 작동하는 건 시야뿐 — 나머지는 단계만 올라간다
+const PARTS = [['eye', '시야'], ['ear', '청각'], ['nose', '후각'], ['tail', '꼬리 지느러미'], ['fin', '방향 지느러미'], ['tent', '촉수'], ['mouth', '주둥이'], ['skin', '피부 강화'], ['gut', '소화기관']];
+let lv = {}, picking = false;
 let bits = [], inside = [], gauge = 0, grown = 0, T = 0, glow = 0;
 function mkBit(near) {
-  const a = rand(0, TAU), d = near ? rand(SIGHT + 0.5, FAR) : rand(FAR * 0.75, FAR), da = rand(0, TAU), sp = rand(0.02, 0.09);
+  const a = rand(0, TAU), d = near ? rand(sightTo + 0.5, far()) : rand(far() * 0.75, far()), da = rand(0, TAU), sp = rand(0.02, 0.09);
   return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, r: rand(0.27, 0.33), ph: rand(0, TAU), hue: rand(165, 205) };   // 먹이도 미생물 — 내 크기의 30%쯤
 }
 // 큰 놈 — 나와 똑같이 생긴 생명, 크기는 내 2배. 그냥 떠다닌다. 닿으면 내가 빨려 들어간다
-const BIG = 2, BFAR = 11, BCOUNT = 3, DIE = 1.8;
+const BIG = 2, DIE = 1.8;
 let bigs = [], dead = 0, eater = null, over = false, eaten = 0, alive = 0;
 function mkBig(near) {
-  const a = rand(0, TAU), d = near ? rand(SIGHT + BIG + 1.5, BFAR) : rand(BFAR * 0.8, BFAR), da = rand(0, TAU), sp = rand(0.03, 0.1);
+  const a = rand(0, TAU), d = near ? rand(sightTo + BIG + 1.5, bfar()) : rand(bfar() * 0.8, bfar()), da = rand(0, TAU), sp = rand(0.03, 0.1);
   return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, ph: rand(0, TAU), hue: rand(170, 200) };
 }
+function fill(near) {
+  while (bits.length < count()) bits.push(mkBit(near));
+  while (bigs.length < bcount()) bigs.push(mkBig(near));
+}
+// 게이지가 꽉 차면 강화 포인트 하나 — 목록에서 하나를 골라 올린다
+function openEvo() {
+  picking = true; joy.on = false; joy.dx = joy.dy = 0;
+  const box = $('parts'); box.innerHTML = '';
+  for (const [id, name] of PARTS) {
+    const b = document.createElement('button'), n = lv[id] || 0;
+    b.innerHTML = '<span>' + name + '</span><b class="' + (n ? '' : 'zero') + '">' + n + '</b>';
+    b.addEventListener('click', () => pick(id));
+    box.appendChild(b);
+  }
+  $('evo').style.display = 'flex';
+}
+function pick(id) {
+  if (!picking) return;
+  lv[id] = (lv[id] || 0) + 1; grown++; picking = false; $('evo').style.display = 'none';
+  if (id === 'eye') { sightTo = SIGHT * (1 + lv.eye); fill(true); }       // 시야: 처음의 2배, 3배, 4배… (복리 아님)
+}
 function reset() {
+  lv = {}; picking = false; sight = sightTo = SIGHT; U = VIS / sight; $('evo').style.display = 'none';
   me.x = me.y = me.vx = me.vy = 0; gauge = 0; grown = 0; glow = 0; dead = 0; eater = null; over = false; eaten = 0; alive = 0; inside = []; bits = []; bigs = [];
-  for (let i = 0; i < COUNT; i++) bits.push(mkBit(true));
-  for (let i = 0; i < BCOUNT; i++) bigs.push(mkBig(true));
+  fill(true);
   $('dead').style.display = 'none'; $('dead').className = '';
 }
 const clock = (t) => ((t / 60) | 0) + '분 ' + ((t % 60) | 0) + '초';
 function showStats() {                            // 죽으면 이번 생의 기록을 보여준다
   over = true;
-  $('stats').innerHTML = '<div><span>살아남은 시간</span><b>' + clock(alive) + '</b></div><div><span>진화</span><b>' + grown + '번</b></div><div><span>흡수한 생명</span><b>' + eaten + '</b></div>';
+  $('stats').innerHTML = '<div><span>살아남은 시간</span><b>' + clock(alive) + '</b></div><div><span>진화</span><b>' + grown + '번</b></div>' + PARTS.filter((q) => lv[q[0]]).map((q) => '<div style="opacity:.7;font-size:14px;padding:6px 0 6px 14px"><span>' + q[1] + '</span><b>' + lv[q[0]] + '</b></div>').join('') + '<div style="display:none"></div><div><span>흡수한 생명</span><b>' + eaten + '</b></div>';
   $('dead').className = 'done';
 }
 $('again').addEventListener('click', () => { if (over) reset(); });
@@ -100,7 +136,7 @@ const joy = { on: false, id: -1, ox: 0, oy: 0, dx: 0, dy: 0 };
 const keys = {};
 function setJoy(e) { let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy; const m = Math.hypot(dx, dy); if (m > JR) { dx *= JR / m; dy *= JR / m; } joy.dx = dx; joy.dy = dy; }
 cv.addEventListener('pointerdown', (e) => {
-  if (joy.on || dead > 0) return;
+  if (joy.on || dead > 0 || picking) return;
   joy.on = true; joy.id = e.pointerId;
   if (Math.hypot(e.clientX - JX, e.clientY - JY) < JR * 1.8) { joy.ox = JX; joy.oy = JY; } else { joy.ox = e.clientX; joy.oy = e.clientY; }   // 패드 밖을 눌러도 거기서부터 끌면 된다
   setJoy(e);
@@ -113,6 +149,8 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 function update(dt) {
   T += dt;
+  if (picking) return;
+  if (sight !== sightTo) { sight += (sightTo - sight) * Math.min(1, dt * 1.6); if (Math.abs(sightTo - sight) < 0.002) sight = sightTo; U = VIS / sight; }
   for (const b of bigs) { b.x += b.vx * dt; b.y += b.vy * dt; }
   if (dead > 0) {                                  // 빨려 들어가는 중 — 끝나면 처음부터
     dead = Math.max(1e-6, dead - dt); const k = Math.min(1, dt * 3); me.x += (eater.x - me.x) * k; me.y += (eater.y - me.y) * k;
@@ -132,21 +170,20 @@ function update(dt) {
       const depth = (1 + BIG - d) / 2, pull = SPEED * (0.35 + 1.6 * depth);
       me.x += dx / d * pull * dt; me.y += dy / d * pull * dt;
       if (depth >= 0.95) { dead = DIE; eater = b; joy.on = false; joy.dx = joy.dy = 0; me.vx = me.vy = 0; $('dead').style.display = 'flex'; return; }
-    } else if (d > BFAR * 1.3) b.gone = true;
+    } else if (d > bfar() * 1.3) b.gone = true;
   }
   bigs = bigs.filter((b) => !b.gone);
-  while (bigs.length < BCOUNT) bigs.push(mkBig(false));
   for (const b of bits) {
     b.x += b.vx * dt; b.y += b.vy * dt;
     const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy);
     if (d < 1 + b.r * 0.5) {                       // 몸에 닿으면 흡수
       b.gone = true; inside.push({ x: dx, y: dy, r: b.r, hue: b.hue, t: 0 });
       gauge++; eaten++; glow = 1;
-      if (gauge >= FULL) { gauge = 0; grown++; glow = 2.2; }
-    } else if (d > FAR * 1.25) b.gone = true;
+      if (gauge >= FULL) { gauge = 0; glow = 2.2; openEvo(); }
+    } else if (d > far() * 1.25) b.gone = true;
   }
   bits = bits.filter((b) => !b.gone);
-  while (bits.length < COUNT) bits.push(mkBit(false));
+  fill(false);
   for (const p of inside) p.t += dt / 1.1;
   inside = inside.filter((p) => p.t < 1);
   glow = Math.max(0, glow - dt * 1.6);
@@ -202,7 +239,7 @@ function draw() {
   g.fillStyle = joy.on ? '#ffffff66' : '#ffffff33'; g.beginPath(); g.arc(JX + joy.dx, JY + joy.dy, JR * 0.42, 0, TAU); g.fill();
   const cells = $('gauge').children;
   for (let i = 0; i < FULL; i++) cells[i].className = i < gauge ? 'on' : '';
-  $('grow').textContent = grown ? '게이지 ' + grown + '번 채움' : '';
+  $('grow').textContent = grown ? '진화 ' + grown : '';
 }
 
 let last = 0;
@@ -211,7 +248,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
   update(dt); draw();
 }
-window.__m = { me, get bits() { return bits; }, get gauge() { return gauge; }, get grown() { return grown; }, get bigs() { return bigs; }, get dead() { return dead; }, get over() { return over; } };
+window.__m = { me, get bits() { return bits; }, get gauge() { return gauge; }, get grown() { return grown; }, get bigs() { return bigs; }, get dead() { return dead; }, get over() { return over; }, get lv() { return lv; }, get sight() { return sight; }, get picking() { return picking; } };
 requestAnimationFrame(frame);
 })();
 </script>
