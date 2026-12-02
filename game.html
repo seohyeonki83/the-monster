@@ -50,7 +50,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <script>
 (() => {
 'use strict';
-const VER = 'm6';
+const VER = 'm7';
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
 const FULL = 5;                                   // 게이지 칸 수 — 다섯 번 먹으면 꽉 찬다
@@ -78,22 +78,46 @@ window.addEventListener('resize', resize); resize();
 const me = { x: 0, y: 0, vx: 0, vy: 0 };
 const SPEED = 0.9;                                // 초당 몸 반지름 0.9배
 // 시야가 넓어지면 생명이 떠 있는 범위도 같이 넓어진다 (밀도는 그대로)
-const far = () => sightTo * 3 + 2.3, count = () => Math.round(15 * (far() / 7) ** 2);
-const bfar = () => sightTo * 4 + 4.7, bcount = () => Math.round(3 * (bfar() / 11) ** 2);
+const far = () => sightTo * 3 + 2.3, count = () => Math.round(7.5 * (far() / 7) ** 2);   // 쪼꼬미 밀도 — m6의 절반
+const bfar = () => (sightTo * 4 + 4.7) * 1.29, bcount = () => Math.max(1, Math.round((bfar() / 14.2) ** 2));   // 왕건이는 예전의 5분의 1 — 반지름 14 안에 한 마리꼴
 // 진화 부위. 지금 실제로 작동하는 건 시야뿐 — 나머지는 단계만 올라간다
 const PARTS = [['eye', '시야'], ['ear', '청각'], ['nose', '후각'], ['tail', '꼬리 지느러미'], ['fin', '방향 지느러미'], ['tent', '촉수'], ['mouth', '주둥이'], ['skin', '피부 강화'], ['gut', '소화기관']];
 let lv = {}, picking = false;
 let bits = [], inside = [], gauge = 0, grown = 0, T = 0, glow = 0;
 function mkBit(near) {
-  const a = rand(0, TAU), d = near ? rand(sightTo + 0.5, far()) : rand(far() * 0.75, far()), da = rand(0, TAU), sp = rand(0.02, 0.09);
-  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, r: rand(0.27, 0.33), ph: rand(0, TAU), hue: rand(165, 205) };   // 먹이도 미생물 — 내 크기의 30%쯤
+  const a = rand(0, TAU), d = near ? rand(sightTo + 0.5, far()) : rand(far() * 0.75, far());
+  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: 0, vy: 0, wa: rand(0, TAU), wt: rand(0, 3), r: SMALL, ph: rand(0, TAU), hue: rand(165, 205) };   // 쪼꼬미 — 내 크기의 절반
 }
-// 큰 놈 — 나와 똑같이 생긴 생명, 크기는 내 2배. 그냥 떠다닌다. 닿으면 내가 빨려 들어간다
+// 왕건이 — 나와 똑같이 생긴 생명, 크기는 내 2배. 닿으면 내가 빨려 들어간다
 const BIG = 2, DIE = 1.8;
+// 쪼꼬미·왕건이의 시야 = 내 처음 시야의 3배, 몸 표면부터 잰다. 속도는 덩치에 비례 (쪼꼬미 절반, 왕건이 2배)
+const SMALL = 0.5, SEE = SIGHT * 3, SMALL_SP = SPEED * 0.5, BIG_SP = SPEED * 2;
+// 주변에 반응할 상대가 없으면 아무 방향으로나 왔다 갔다 한다
+function roam(b, sp, dt) {
+  b.wt -= dt; if (b.wt <= 0) { b.wa = rand(0, TAU); b.wt = rand(1.5, 4); }
+  steer(b, Math.cos(b.wa) * sp * 0.4, Math.sin(b.wa) * sp * 0.4, dt);
+}
+function steer(b, tx, ty, dt) { const k = Math.min(1, dt * 4); b.vx += (tx - b.vx) * k; b.vy += (ty - b.vy) * k; b.x += b.vx * dt; b.y += b.vy * dt; }
+function think(dt) {
+  for (const b of bits) {                          // 쪼꼬미: 시야 안의 가장 가까운 더 큰 놈(나·왕건이)에게서 도망
+    let bd = SEE, fx = 0, fy = 0;
+    const look = (x, y, r) => { const dx = b.x - x, dy = b.y - y, d = Math.hypot(dx, dy) || 1e-9, gap = d - b.r - r; if (gap < bd) { bd = gap; fx = dx / d; fy = dy / d; } };
+    if (!dead) look(me.x, me.y, 1);
+    for (const g of bigs) look(g.x, g.y, BIG);
+    if (fx || fy) steer(b, fx * SMALL_SP, fy * SMALL_SP, dt); else roam(b, SMALL_SP, dt);
+  }
+  for (const g of bigs) {                          // 왕건이: 시야 안의 가장 가까운 더 작은 놈(나·쪼꼬미)에게 다가간다
+    let bd = SEE, tx = 0, ty = 0;
+    const look = (x, y, r) => { const dx = x - g.x, dy = y - g.y, d = Math.hypot(dx, dy) || 1e-9, gap = d - BIG - r; if (gap < bd) { bd = gap; tx = dx / d; ty = dy / d; } };
+    if (!dead) look(me.x, me.y, 1);
+    for (const b of bits) { look(b.x, b.y, b.r); if (Math.hypot(b.x - g.x, b.y - g.y) < BIG - b.r * 0.5) b.gone = true; }   // 쪼꼬미는 닿으면 그대로 흡수된다
+    if (tx || ty) steer(g, tx * BIG_SP, ty * BIG_SP, dt); else roam(g, BIG_SP, dt);
+  }
+}
 let bigs = [], dead = 0, eater = null, over = false, eaten = 0, alive = 0;
 function mkBig(near) {
-  const a = rand(0, TAU), d = near ? rand(sightTo + BIG + 1.5, bfar()) : rand(bfar() * 0.8, bfar()), da = rand(0, TAU), sp = rand(0.03, 0.1);
-  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, ph: rand(0, TAU), hue: rand(170, 200) };
+  const lo = Math.max(SEE + BIG + 1.6, bfar() * 0.8), a = rand(0, TAU), d = near ? rand(lo, Math.max(lo + 1, bfar())) : rand(lo, Math.max(lo + 1, bfar()));   // 생길 때는 나를 못 보는 거리에서
+  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: 0, vy: 0, wa: rand(0, TAU), wt: rand(0, 3), ph: rand(0, TAU), hue: rand(170, 200) };
 }
 function fill(near) {
   while (bits.length < count()) bits.push(mkBit(near));
@@ -151,7 +175,6 @@ function update(dt) {
   T += dt;
   if (picking) return;
   if (sight !== sightTo) { sight += (sightTo - sight) * Math.min(1, dt * 1.6); if (Math.abs(sightTo - sight) < 0.002) sight = sightTo; U = VIS / sight; }
-  for (const b of bigs) { b.x += b.vx * dt; b.y += b.vy * dt; }
   if (dead > 0) {                                  // 빨려 들어가는 중 — 끝나면 처음부터
     dead = Math.max(1e-6, dead - dt); const k = Math.min(1, dt * 3); me.x += (eater.x - me.x) * k; me.y += (eater.y - me.y) * k;
     if (dead <= 1e-6 && !over) showStats();
@@ -164,17 +187,18 @@ function update(dt) {
   const k = Math.min(1, dt * 5);
   me.vx += (ix * SPEED - me.vx) * k; me.vy += (iy * SPEED - me.vy) * k;
   me.x += me.vx * dt; me.y += me.vy * dt;
+  think(dt);
   for (const b of bigs) {
     const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy) || 1e-9;
     if (d < 1 + BIG) {                             // 몸이 닿은 만큼 끌린다. 깊이 0.4쯤부터는 전속력으로도 못 빠져나온다
       const depth = (1 + BIG - d) / 2, pull = SPEED * (0.35 + 1.6 * depth);
       me.x += dx / d * pull * dt; me.y += dy / d * pull * dt;
       if (depth >= 0.95) { dead = DIE; eater = b; joy.on = false; joy.dx = joy.dy = 0; me.vx = me.vy = 0; $('dead').style.display = 'flex'; return; }
-    } else if (d > bfar() * 1.3) b.gone = true;
+    } else if (d > Math.max(bfar(), SEE + BIG + 3) * 1.4) b.gone = true;
   }
   bigs = bigs.filter((b) => !b.gone);
   for (const b of bits) {
-    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (b.gone) continue;
     const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy);
     if (d < 1 + b.r * 0.5) {                       // 몸에 닿으면 흡수
       b.gone = true; inside.push({ x: dx, y: dy, r: b.r, hue: b.hue, t: 0 });
