@@ -33,21 +33,23 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <script>
 (() => {
 'use strict';
-const VER = 'm1';
+const VER = 'm2';
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
+const FULL = 5;                                   // 게이지 칸 수 — 다섯 번 먹으면 꽉 찬다
 const rand = (a, b) => a + Math.random() * (b - a);
 $('ver').textContent = VER;
-for (let i = 0; i < 10; i++) $('gauge').appendChild(document.createElement('i'));
+for (let i = 0; i < FULL; i++) $('gauge').appendChild(document.createElement('i'));
 
 const cv = $('cv'), g = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1, U = 1, CX = 0, CY = 0, VIS = 1, JX = 0, JY = 0;
+const SIGHT = 1.57;                               // 시야 = 내 몸 반지름의 1.57배 (m1의 1.43배에서 10% 넓힘)
 const JR = 54;                                    // 조작 패드 반지름(px)
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2.5); W = window.innerWidth; H = window.innerHeight;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
-  U = W * 0.35;                                   // 길이 1 = 내 몸 반지름. 몸 지름이 화면 가로의 70%
-  VIS = W * 0.5;                                  // 시야 = 화면 가로 폭. 몸에서 아주 조금만 벗어난다
+  U = W * 0.28;                                   // 길이 1 = 내 몸 반지름. 몸 지름이 화면 가로의 56%
+  VIS = U * SIGHT;                                // 시야 반지름(px)
   CX = W / 2; CY = Math.min(H * 0.43, H - VIS - 2 * JR - 70);
   if (CY < VIS + 50) CY = Math.min(H / 2, VIS + 50);
   JX = W / 2; JY = H - JR - 44;
@@ -60,8 +62,8 @@ const SPEED = 0.9;                                // 초당 몸 반지름 0.9배
 const FAR = 7, COUNT = 15;                        // 내 주변 반지름 7 안에 조각 15개쯤 — 시야에는 어쩌다 하나 걸린다
 let bits = [], inside = [], gauge = 0, grown = 0, T = 0, glow = 0;
 function mkBit(near) {
-  const a = rand(0, TAU), d = near ? rand(1.7, FAR) : rand(FAR * 0.75, FAR), da = rand(0, TAU), sp = rand(0.02, 0.09);
-  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, r: rand(0.045, 0.075), ph: rand(0, TAU), hue: rand(70, 150) };
+  const a = rand(0, TAU), d = near ? rand(SIGHT + 0.5, FAR) : rand(FAR * 0.75, FAR), da = rand(0, TAU), sp = rand(0.02, 0.09);
+  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, r: rand(0.27, 0.33), ph: rand(0, TAU), hue: rand(165, 205) };   // 먹이도 미생물 — 내 크기의 30%쯤
 }
 for (let i = 0; i < COUNT; i++) bits.push(mkBit(true));
 
@@ -92,19 +94,27 @@ function update(dt) {
   for (const b of bits) {
     b.x += b.vx * dt; b.y += b.vy * dt;
     const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy);
-    if (d < 1 + b.r * 0.3) {                       // 몸에 닿으면 흡수
+    if (d < 1 + b.r * 0.5) {                       // 몸에 닿으면 흡수
       b.gone = true; inside.push({ x: dx, y: dy, r: b.r, hue: b.hue, t: 0 });
       gauge++; glow = 1;
-      if (gauge >= 10) { gauge = 0; grown++; glow = 2.2; }
+      if (gauge >= FULL) { gauge = 0; grown++; glow = 2.2; }
     } else if (d > FAR * 1.25) b.gone = true;
   }
   bits = bits.filter((b) => !b.gone);
   while (bits.length < COUNT) bits.push(mkBit(false));
-  for (const p of inside) p.t += dt / 0.9;
+  for (const p of inside) p.t += dt / 1.1;
   inside = inside.filter((p) => p.t < 1);
   glow = Math.max(0, glow - dt * 1.6);
 }
 
+// 미생물 한 마리 — 나도 먹이도 같은 생김새
+function blob(x, y, R, hue, t, al) {
+  const gr = g.createRadialGradient(x - R * 0.15, y, R * 0.1, x, y, R);
+  gr.addColorStop(0, `hsla(${hue},55%,60%,${al})`); gr.addColorStop(0.8, `hsla(${hue},55%,47%,${al})`); gr.addColorStop(1, `hsla(${hue},60%,34%,${al})`);
+  g.fillStyle = gr; g.beginPath();
+  for (let i = 0; i < 28; i++) { const a = i / 28 * TAU, r = R * (1 + 0.03 * Math.sin(a * 3 + t * 1.7) + 0.02 * Math.sin(a * 5 - t * 2.3)); if (i) g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); else g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+  g.closePath(); g.fill();
+}
 function draw() {
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
   g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
@@ -113,10 +123,8 @@ function draw() {
   g.fillStyle = '#0c2a33'; g.fillRect(CX - VIS, CY - VIS, VIS * 2, VIS * 2);
   for (const b of bits) {
     const x = CX + (b.x - me.x) * U, y = CY + (b.y - me.y) * U;
-    if (Math.hypot(x - CX, y - CY) > VIS + 20) continue;
-    const r = b.r * U * (1 + 0.12 * Math.sin(T * 3 + b.ph));
-    g.fillStyle = `hsla(${b.hue},70%,62%,.25)`; g.beginPath(); g.arc(x, y, r * 1.9, 0, TAU); g.fill();
-    g.fillStyle = `hsl(${b.hue},70%,66%)`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+    if (Math.hypot(x - CX, y - CY) > VIS + b.r * U) continue;
+    blob(x, y, b.r * U, b.hue, T + b.ph, 1);
   }
   // 나 — 동그란 점 하나
   const sp = Math.hypot(me.vx, me.vy), ang = Math.atan2(me.vy, me.vx), st = sp / SPEED * 0.012;
@@ -129,8 +137,8 @@ function draw() {
   g.closePath(); g.fill();
   g.restore();
   for (const p of inside) {                       // 흡수된 조각이 몸 안으로 빨려 들어가며 녹는다
-    const e = 1 - p.t, x = CX + p.x * U * e, y = CY + p.y * U * e;
-    g.fillStyle = `hsla(${p.hue},75%,70%,${e})`; g.beginPath(); g.arc(x, y, p.r * U * (0.4 + 0.6 * e), 0, TAU); g.fill();
+    const e = 1 - p.t, k = 0.25 + 0.75 * e;      // 가장자리에서 몸 안쪽으로 미끄러져 들어오며 흐려진다
+    blob(CX + p.x * U * k, CY + p.y * U * k, p.r * U * (0.6 + 0.4 * e), p.hue, T, e * 0.9);
   }
   g.restore();
   const eg = g.createRadialGradient(CX, CY, VIS * 0.9, CX, CY, VIS);            // 시야 끝은 어둠으로 번진다
@@ -140,7 +148,7 @@ function draw() {
   g.strokeStyle = '#ffffff30'; g.lineWidth = 2; g.beginPath(); g.arc(JX, JY, JR, 0, TAU); g.stroke();
   g.fillStyle = joy.on ? '#ffffff66' : '#ffffff33'; g.beginPath(); g.arc(JX + joy.dx, JY + joy.dy, JR * 0.42, 0, TAU); g.fill();
   const cells = $('gauge').children;
-  for (let i = 0; i < 10; i++) cells[i].className = i < gauge ? 'on' : '';
+  for (let i = 0; i < FULL; i++) cells[i].className = i < gauge ? 'on' : '';
   $('grow').textContent = grown ? '게이지 ' + grown + '번 채움' : '';
 }
 
