@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="더 몬스터">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>더 몬스터</title>
+<style>
+html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #000; color: #fff; -webkit-text-size-adjust: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; -webkit-tap-highlight-color: transparent; }
+#cv { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+#top { position: fixed; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top, 0px) + 14px) 16px 0; pointer-events: none; }
+#gauge { display: flex; gap: 4px; }
+#gauge i { flex: 1; height: 10px; border-radius: 3px; background: #ffffff1c; transition: background .25s; }
+#gauge i.on { background: #7be06a; }
+#info { margin-top: 7px; font-size: 12px; opacity: .55; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="top">
+  <div id="gauge"></div>
+  <div id="info"><span id="grow"></span><span id="ver"></span></div>
+</div>
+<script>
+(() => {
+'use strict';
+const VER = 'm1';
+const $ = (id) => document.getElementById(id);
+const TAU = Math.PI * 2;
+const rand = (a, b) => a + Math.random() * (b - a);
+$('ver').textContent = VER;
+for (let i = 0; i < 10; i++) $('gauge').appendChild(document.createElement('i'));
+
+const cv = $('cv'), g = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, U = 1, CX = 0, CY = 0, VIS = 1, JX = 0, JY = 0;
+const JR = 54;                                    // 조작 패드 반지름(px)
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2.5); W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  U = W * 0.35;                                   // 길이 1 = 내 몸 반지름. 몸 지름이 화면 가로의 70%
+  VIS = W * 0.5;                                  // 시야 = 화면 가로 폭. 몸에서 아주 조금만 벗어난다
+  CX = W / 2; CY = Math.min(H * 0.43, H - VIS - 2 * JR - 70);
+  if (CY < VIS + 50) CY = Math.min(H / 2, VIS + 50);
+  JX = W / 2; JY = H - JR - 44;
+}
+window.addEventListener('resize', resize); resize();
+
+// ───────── 상태. 좌표 단위는 내 몸 반지름
+const me = { x: 0, y: 0, vx: 0, vy: 0 };
+const SPEED = 0.9;                                // 초당 몸 반지름 0.9배
+const FAR = 7, COUNT = 15;                        // 내 주변 반지름 7 안에 조각 15개쯤 — 시야에는 어쩌다 하나 걸린다
+let bits = [], inside = [], gauge = 0, grown = 0, T = 0, glow = 0;
+function mkBit(near) {
+  const a = rand(0, TAU), d = near ? rand(1.7, FAR) : rand(FAR * 0.75, FAR), da = rand(0, TAU), sp = rand(0.02, 0.09);
+  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, r: rand(0.045, 0.075), ph: rand(0, TAU), hue: rand(70, 150) };
+}
+for (let i = 0; i < COUNT; i++) bits.push(mkBit(true));
+
+// ───────── 조작: 화면 아래 패드
+const joy = { on: false, id: -1, ox: 0, oy: 0, dx: 0, dy: 0 };
+const keys = {};
+function setJoy(e) { let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy; const m = Math.hypot(dx, dy); if (m > JR) { dx *= JR / m; dy *= JR / m; } joy.dx = dx; joy.dy = dy; }
+cv.addEventListener('pointerdown', (e) => {
+  if (joy.on) return;
+  joy.on = true; joy.id = e.pointerId;
+  if (Math.hypot(e.clientX - JX, e.clientY - JY) < JR * 1.8) { joy.ox = JX; joy.oy = JY; } else { joy.ox = e.clientX; joy.oy = e.clientY; }   // 패드 밖을 눌러도 거기서부터 끌면 된다
+  setJoy(e);
+});
+window.addEventListener('pointermove', (e) => { if (joy.on && e.pointerId === joy.id) setJoy(e); });
+const up = (e) => { if (e.pointerId === joy.id) { joy.on = false; joy.dx = joy.dy = 0; } };
+window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+window.addEventListener('keydown', (e) => (keys[e.key.toLowerCase()] = 1)); window.addEventListener('keyup', (e) => (keys[e.key.toLowerCase()] = 0));
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+function update(dt) {
+  T += dt;
+  let ix = joy.dx / JR, iy = joy.dy / JR;
+  if (keys.a || keys.arrowleft) ix -= 1; if (keys.d || keys.arrowright) ix += 1; if (keys.w || keys.arrowup) iy -= 1; if (keys.s || keys.arrowdown) iy += 1;
+  const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
+  const k = Math.min(1, dt * 5);
+  me.vx += (ix * SPEED - me.vx) * k; me.vy += (iy * SPEED - me.vy) * k;
+  me.x += me.vx * dt; me.y += me.vy * dt;
+  for (const b of bits) {
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy);
+    if (d < 1 + b.r * 0.3) {                       // 몸에 닿으면 흡수
+      b.gone = true; inside.push({ x: dx, y: dy, r: b.r, hue: b.hue, t: 0 });
+      gauge++; glow = 1;
+      if (gauge >= 10) { gauge = 0; grown++; glow = 2.2; }
+    } else if (d > FAR * 1.25) b.gone = true;
+  }
+  bits = bits.filter((b) => !b.gone);
+  while (bits.length < COUNT) bits.push(mkBit(false));
+  for (const p of inside) p.t += dt / 0.9;
+  inside = inside.filter((p) => p.t < 1);
+  glow = Math.max(0, glow - dt * 1.6);
+}
+
+function draw() {
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  // 시야 안쪽만 보인다
+  g.save(); g.beginPath(); g.arc(CX, CY, VIS, 0, TAU); g.clip();
+  g.fillStyle = '#0c2a33'; g.fillRect(CX - VIS, CY - VIS, VIS * 2, VIS * 2);
+  for (const b of bits) {
+    const x = CX + (b.x - me.x) * U, y = CY + (b.y - me.y) * U;
+    if (Math.hypot(x - CX, y - CY) > VIS + 20) continue;
+    const r = b.r * U * (1 + 0.12 * Math.sin(T * 3 + b.ph));
+    g.fillStyle = `hsla(${b.hue},70%,62%,.25)`; g.beginPath(); g.arc(x, y, r * 1.9, 0, TAU); g.fill();
+    g.fillStyle = `hsl(${b.hue},70%,66%)`; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+  }
+  // 나 — 동그란 점 하나
+  const sp = Math.hypot(me.vx, me.vy), ang = Math.atan2(me.vy, me.vx), st = sp / SPEED * 0.012;
+  g.save(); g.translate(CX, CY); g.rotate(ang); g.scale(1 + st, 1 - st);
+  const gr = g.createRadialGradient(-U * 0.15, 0, U * 0.1, 0, 0, U);
+  const l = 44 + glow * 9;
+  gr.addColorStop(0, `hsl(186,55%,${l + 12}%)`); gr.addColorStop(0.8, `hsl(188,55%,${l}%)`); gr.addColorStop(1, `hsl(190,60%,${l - 12}%)`);
+  g.fillStyle = gr; g.beginPath();
+  for (let i = 0; i < 64; i++) { const a = i / 64 * TAU, r = U * (1 + 0.006 * Math.sin(a * 3 + T * 1.7) + 0.004 * Math.sin(a * 5 - T * 2.3)); if (i) g.lineTo(Math.cos(a) * r, Math.sin(a) * r); else g.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+  g.closePath(); g.fill();
+  g.restore();
+  for (const p of inside) {                       // 흡수된 조각이 몸 안으로 빨려 들어가며 녹는다
+    const e = 1 - p.t, x = CX + p.x * U * e, y = CY + p.y * U * e;
+    g.fillStyle = `hsla(${p.hue},75%,70%,${e})`; g.beginPath(); g.arc(x, y, p.r * U * (0.4 + 0.6 * e), 0, TAU); g.fill();
+  }
+  g.restore();
+  const eg = g.createRadialGradient(CX, CY, VIS * 0.9, CX, CY, VIS);            // 시야 끝은 어둠으로 번진다
+  eg.addColorStop(0, 'rgba(0,0,0,0)'); eg.addColorStop(1, 'rgba(0,0,0,1)');
+  g.fillStyle = eg; g.beginPath(); g.arc(CX, CY, VIS + 1, 0, TAU); g.fill();
+  // 조작 패드
+  g.strokeStyle = '#ffffff30'; g.lineWidth = 2; g.beginPath(); g.arc(JX, JY, JR, 0, TAU); g.stroke();
+  g.fillStyle = joy.on ? '#ffffff66' : '#ffffff33'; g.beginPath(); g.arc(JX + joy.dx, JY + joy.dy, JR * 0.42, 0, TAU); g.fill();
+  const cells = $('gauge').children;
+  for (let i = 0; i < 10; i++) cells[i].className = i < gauge ? 'on' : '';
+  $('grow').textContent = grown ? '게이지 ' + grown + '번 채움' : '';
+}
+
+let last = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
+  update(dt); draw();
+}
+window.__m = { me, get bits() { return bits; }, get gauge() { return gauge; }, get grown() { return grown; } };
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
