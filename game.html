@@ -21,7 +21,13 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 #gauge { display: flex; gap: 4px; }
 #gauge i { flex: 1; height: 10px; border-radius: 3px; background: #ffffff1c; transition: background .25s; }
 #gauge i.on { background: #7be06a; }
-#dead { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: none; align-items: center; justify-content: center; font-size: 30px; font-weight: 800; letter-spacing: 2px; background: #000a; pointer-events: none; }
+#dead { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: #000a; pointer-events: none; }
+#dead h1 { font-size: 30px; font-weight: 800; letter-spacing: 2px; margin: 0; }
+#stats { margin-top: 26px; width: 240px; opacity: 0; transition: opacity .5s; }
+#stats div { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid #ffffff22; font-size: 16px; }
+#stats b { font-weight: 800; }
+#again { margin-top: 30px; padding: 14px 44px; border-radius: 30px; border: 0; background: #7be06a; color: #0a1a0c; font-size: 18px; font-weight: 800; opacity: 0; transition: opacity .5s; pointer-events: none; }
+#dead.done #stats, #dead.done #again { opacity: 1; } #dead.done, #dead.done #again { pointer-events: auto; }
 #info { margin-top: 7px; font-size: 12px; opacity: .55; display: flex; justify-content: space-between; }
 </style>
 </head>
@@ -31,11 +37,11 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
   <div id="gauge"></div>
   <div id="info"><span id="grow"></span><span id="ver"></span></div>
 </div>
-<div id="dead">죽었습니다</div>
+<div id="dead"><h1>죽었습니다</h1><div id="stats"></div><button id="again">다시 시작</button></div>
 <script>
 (() => {
 'use strict';
-const VER = 'm3';
+const VER = 'm4';
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
 const FULL = 5;                                   // 게이지 칸 수 — 다섯 번 먹으면 꽉 찬다
@@ -69,17 +75,24 @@ function mkBit(near) {
 }
 // 큰 놈 — 나와 똑같이 생긴 생명, 크기는 내 2배. 그냥 떠다닌다. 닿으면 내가 빨려 들어간다
 const BIG = 2, BFAR = 11, BCOUNT = 3, DIE = 1.8;
-let bigs = [], dead = 0, eater = null;
+let bigs = [], dead = 0, eater = null, over = false, eaten = 0, alive = 0;
 function mkBig(near) {
   const a = rand(0, TAU), d = near ? rand(SIGHT + BIG + 1.5, BFAR) : rand(BFAR * 0.8, BFAR), da = rand(0, TAU), sp = rand(0.03, 0.1);
   return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: Math.cos(da) * sp, vy: Math.sin(da) * sp, ph: rand(0, TAU), hue: rand(170, 200) };
 }
 function reset() {
-  me.x = me.y = me.vx = me.vy = 0; gauge = 0; grown = 0; glow = 0; dead = 0; eater = null; inside = []; bits = []; bigs = [];
+  me.x = me.y = me.vx = me.vy = 0; gauge = 0; grown = 0; glow = 0; dead = 0; eater = null; over = false; eaten = 0; alive = 0; inside = []; bits = []; bigs = [];
   for (let i = 0; i < COUNT; i++) bits.push(mkBit(true));
   for (let i = 0; i < BCOUNT; i++) bigs.push(mkBig(true));
-  $('dead').style.display = 'none';
+  $('dead').style.display = 'none'; $('dead').className = '';
 }
+const clock = (t) => ((t / 60) | 0) + '분 ' + ((t % 60) | 0) + '초';
+function showStats() {                            // 죽으면 이번 생의 기록을 보여준다
+  over = true;
+  $('stats').innerHTML = '<div><span>살아남은 시간</span><b>' + clock(alive) + '</b></div><div><span>진화</span><b>' + grown + '번</b></div><div><span>흡수한 생명</span><b>' + eaten + '</b></div>';
+  $('dead').className = 'done';
+}
+$('again').addEventListener('click', () => { if (over) reset(); });
 reset();
 
 // ───────── 조작: 화면 아래 패드
@@ -102,10 +115,11 @@ function update(dt) {
   T += dt;
   for (const b of bigs) { b.x += b.vx * dt; b.y += b.vy * dt; }
   if (dead > 0) {                                  // 빨려 들어가는 중 — 끝나면 처음부터
-    dead -= dt; const k = Math.min(1, dt * 3); me.x += (eater.x - me.x) * k; me.y += (eater.y - me.y) * k;
-    if (dead <= 0) reset();
+    dead = Math.max(1e-6, dead - dt); const k = Math.min(1, dt * 3); me.x += (eater.x - me.x) * k; me.y += (eater.y - me.y) * k;
+    if (dead <= 1e-6 && !over) showStats();
     return;
   }
+  alive += dt;
   let ix = joy.dx / JR, iy = joy.dy / JR;
   if (keys.a || keys.arrowleft) ix -= 1; if (keys.d || keys.arrowright) ix += 1; if (keys.w || keys.arrowup) iy -= 1; if (keys.s || keys.arrowdown) iy += 1;
   const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
@@ -127,7 +141,7 @@ function update(dt) {
     const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy);
     if (d < 1 + b.r * 0.5) {                       // 몸에 닿으면 흡수
       b.gone = true; inside.push({ x: dx, y: dy, r: b.r, hue: b.hue, t: 0 });
-      gauge++; glow = 1;
+      gauge++; eaten++; glow = 1;
       if (gauge >= FULL) { gauge = 0; grown++; glow = 2.2; }
     } else if (d > FAR * 1.25) b.gone = true;
   }
@@ -196,7 +210,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
   update(dt); draw();
 }
-window.__m = { me, get bits() { return bits; }, get gauge() { return gauge; }, get grown() { return grown; }, get bigs() { return bigs; }, get dead() { return dead; } };
+window.__m = { me, get bits() { return bits; }, get gauge() { return gauge; }, get grown() { return grown; }, get bigs() { return bigs; }, get dead() { return dead; }, get over() { return over; } };
 requestAnimationFrame(frame);
 })();
 </script>
