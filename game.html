@@ -50,7 +50,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <script>
 (() => {
 'use strict';
-const VER = 'm7';
+const VER = 'm8';
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
 const FULL = 5;                                   // 게이지 칸 수 — 다섯 번 먹으면 꽉 찬다
@@ -60,13 +60,13 @@ for (let i = 0; i < FULL; i++) $('gauge').appendChild(document.createElement('i'
 
 const cv = $('cv'), g = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1, U = 1, CX = 0, CY = 0, VIS = 1, JX = 0, JY = 0;
-const SIGHT = 1.57;                               // 처음 시야 = 내 몸 반지름의 1.57배
+const SIGHT = 3.14;                               // 처음 시야 = 내 몸 반지름의 3.14배 (m7의 2배 — 카메라가 그만큼 물러나 있다)
 let sight = SIGHT, sightTo = SIGHT;               // 지금 시야 · 가야 할 시야 (진화하면 카메라가 천천히 물러난다)
 const JR = 54;                                    // 조작 패드 반지름(px)
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2.5); W = window.innerWidth; H = window.innerHeight;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
-  VIS = W * 0.28 * SIGHT;                         // 시야 원의 화면 크기(px)는 그대로 — 시야가 넓어지면 그만큼 내가 작아 보인다
+  VIS = W * 0.44;                         // 시야 원의 화면 크기(px)는 그대로 — 시야가 넓어지면 그만큼 내가 작아 보인다
   U = VIS / sight;                                // 길이 1 = 내 몸 반지름
   CX = W / 2; CY = Math.min(H * 0.43, H - VIS - 2 * JR - 70);
   if (CY < VIS + 50) CY = Math.min(H / 2, VIS + 50);
@@ -91,7 +91,7 @@ function mkBit(near) {
 // 왕건이 — 나와 똑같이 생긴 생명, 크기는 내 2배. 닿으면 내가 빨려 들어간다
 const BIG = 2, DIE = 1.8;
 // 쪼꼬미·왕건이의 시야 = 내 처음 시야의 3배, 몸 표면부터 잰다. 속도는 덩치에 비례 (쪼꼬미 절반, 왕건이 2배)
-const SMALL = 0.5, SEE = SIGHT * 3, SMALL_SP = SPEED * 0.5, BIG_SP = SPEED * 2;
+const SMALL = 0.5, SEE = 4.71, SMALL_SP = SPEED * 0.5, BIG_SP = SPEED * 2;
 // 주변에 반응할 상대가 없으면 아무 방향으로나 왔다 갔다 한다
 function roam(b, sp, dt) {
   b.wt -= dt; if (b.wt <= 0) { b.wa = rand(0, TAU); b.wt = rand(1.5, 4); }
@@ -255,8 +255,8 @@ function draw() {
     blob(x, y, BIG * U, b.hue, T * 0.6 + b.ph, 0.8);
   }
   g.restore();
-  const eg = g.createRadialGradient(CX, CY, VIS * 0.9, CX, CY, VIS);            // 시야 끝은 어둠으로 번진다
-  eg.addColorStop(0, 'rgba(0,0,0,0)'); eg.addColorStop(1, 'rgba(0,0,0,1)');
+  const eg = g.createRadialGradient(CX, CY, VIS * 0.5, CX, CY, VIS);            // 시야 끝은 어둠으로 번진다
+  eg.addColorStop(0, 'rgba(0,0,0,0)'); eg.addColorStop(0.35, 'rgba(0,0,0,.18)'); eg.addColorStop(0.65, 'rgba(0,0,0,.55)'); eg.addColorStop(0.88, 'rgba(0,0,0,.9)'); eg.addColorStop(1, 'rgba(0,0,0,1)');   // 경계가 뚝 끊기지 않고 뿌옇게 사라진다
   g.fillStyle = eg; g.beginPath(); g.arc(CX, CY, VIS + 1, 0, TAU); g.fill();
   // 조작 패드
   g.strokeStyle = '#ffffff30'; g.lineWidth = 2; g.beginPath(); g.arc(JX, JY, JR, 0, TAU); g.stroke();
