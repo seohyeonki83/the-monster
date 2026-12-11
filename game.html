@@ -17,264 +17,166 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
   font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; -webkit-tap-highlight-color: transparent; }
 #cv { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; }
-#top { position: fixed; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top, 0px) + 14px) 16px 0; pointer-events: none; }
-#gauge { display: flex; gap: 4px; }
-#gauge i { flex: 1; height: 10px; border-radius: 3px; background: #ffffff1c; transition: background .25s; }
-#gauge i.on { background: #7be06a; }
-#dead { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: #000a; pointer-events: none; }
-#dead h1 { font-size: 30px; font-weight: 800; letter-spacing: 2px; margin: 0; }
-#stats { margin-top: 26px; width: 240px; opacity: 0; transition: opacity .5s; }
-#stats div { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid #ffffff22; font-size: 16px; }
-#stats b { font-weight: 800; }
-#again { margin-top: 30px; padding: 14px 44px; border-radius: 30px; border: 0; background: #7be06a; color: #0a1a0c; font-size: 18px; font-weight: 800; opacity: 0; transition: opacity .5s; pointer-events: none; }
-#dead.done #stats, #dead.done #again { opacity: 1; } #dead.done, #dead.done #again { pointer-events: auto; }
-#info { margin-top: 7px; font-size: 12px; opacity: .55; display: flex; justify-content: space-between; }
-#evo { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: #000c; padding: 20px 18px calc(env(safe-area-inset-bottom, 0px) + 20px); box-sizing: border-box; }
-#evo h1 { font-size: 24px; font-weight: 800; margin: 0 0 4px; }
-#evo p { margin: 0 0 14px; font-size: 13px; opacity: .65; }
-#parts { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 7px; overflow-y: auto; }
-#parts button { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-radius: 12px; border: 1.5px solid #2e4650; background: #14222a; color: #fff; font-size: 16px; font-weight: 600; font-family: inherit; }
-#parts button:active { border-color: #7be06a; background: #1c3038; }
-#parts button b { font-size: 14px; font-weight: 800; color: #7be06a; min-width: 22px; text-align: right; }
-#parts button b.zero { color: #ffffff44; }
+#top { position: fixed; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 0; pointer-events: none; display: flex; justify-content: space-between; align-items: baseline; text-shadow: 0 1px 3px #000c; }
+#stage { font-size: 20px; font-weight: 800; }
+#size { font-size: 13px; opacity: .8; margin-left: 8px; }
+#ver { font-size: 12px; opacity: .55; }
+#stages { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); display: flex; justify-content: center; gap: 5px; padding: 0 8px; }
+#stages button { flex: 1; max-width: 38px; height: 38px; border-radius: 10px; border: 1.5px solid #ffffff40; background: #000a; color: #fff; font-size: 15px; font-weight: 800; font-family: inherit; padding: 0; }
+#stages button.on { background: #7be06a; color: #0a1a0c; border-color: #7be06a; }
+#load { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 16px; opacity: .8; }
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
-<div id="top">
-  <div id="gauge"></div>
-  <div id="info"><span id="grow"></span><span id="ver"></span></div>
-</div>
-<div id="evo"><h1>진화</h1><p>강화 포인트 1 — 하나를 고른다</p><div id="parts"></div></div>
-<div id="dead"><h1>죽었습니다</h1><div id="stats"></div><button id="again">다시 시작</button></div>
-<script>
-(() => {
-'use strict';
-const VER = 'm8';
+<div id="top"><div><span id="stage"></span><span id="size"></span></div><span id="ver"></span></div>
+<div id="stages"></div>
+<div id="load">맵 불러오는 중…</div>
+<script type="module">
+import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
+const VER = 'w1';
 const $ = (id) => document.getElementById(id);
-const TAU = Math.PI * 2;
-const FULL = 5;                                   // 게이지 칸 수 — 다섯 번 먹으면 꽉 찬다
-const rand = (a, b) => a + Math.random() * (b - a);
 $('ver').textContent = VER;
-for (let i = 0; i < FULL; i++) $('gauge').appendChild(document.createElement('i'));
 
-const cv = $('cv'), g = cv.getContext('2d');
-let W = 0, H = 0, DPR = 1, U = 1, CX = 0, CY = 0, VIS = 1, JX = 0, JY = 0;
-const SIGHT = 3.14;                               // 처음 시야 = 내 몸 반지름의 3.14배 (m7의 2배 — 카메라가 그만큼 물러나 있다)
-let sight = SIGHT, sightTo = SIGHT;               // 지금 시야 · 가야 할 시야 (진화하면 카메라가 천천히 물러난다)
-const JR = 54;                                    // 조작 패드 반지름(px)
+// ── 카메라 — 러닝데드와 같은 각도·화각·내 자리 ──
+const PITCH = 50, FOV = 40;
+const RD_DIST = 77.175 * 0.8 * 0.75 * 0.8 * 0.8 * 1.1;     // 러닝데드 동료 0명일 때 카메라 거리 (내 몸 지름 1칸)
+const RD_SPEED = 2.45 * 0.85 * 1.2 * 1.2 * 1.44 * 1.2 * 0.9 * 0.9;   // 러닝데드 내 이동 속도 (칸/초)
+const RD_SIGHT = 7.2;                                       // 러닝데드 내 시야 반지름 (칸)
+const FULL = window.navigator.standalone === true || window.matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+const SCREEN_Y = FULL ? 0.45 : 0.40;                        // 내 자리 = 화면 위에서 40% (전체 화면에선 45%)
+
+// ── 10단계. 내 몸 지름: 쥐(0.2칸) → 고질라(25칸). 화면 속 내 크기: 러닝데드의 1배 → 4배 ──
+const NAMES = ['쥐', '고양이', '개', '사람', '곰', '코끼리', '트럭', '버스', '빌딩', '고질라'];
+const STAGES = NAMES.map((nm, i) => {
+  const t = i / 9, size = 0.2 * Math.pow(125, t), screenK = Math.pow(4, t);
+  const dist = RD_DIST * size / screenK;                   // 내가 화면에서 러닝데드의 screenK배로 보이게
+  return { nm, size, screenK, dist, speed: RD_SPEED * size, sight: RD_SIGHT * dist / RD_DIST, walls: size < 2.5 };
+});
+let stg = 0;
+
+const canvas = $('cv');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 3000);
+const p = PITCH * Math.PI / 180;
+const BACK = new THREE.Vector3(0, Math.sin(p), Math.cos(p));
+camera.rotation.set(-p, 0, 0);
 function resize() {
-  DPR = Math.min(window.devicePixelRatio || 1, 2.5); W = window.innerWidth; H = window.innerHeight;
-  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
-  VIS = W * 0.44;                         // 시야 원의 화면 크기(px)는 그대로 — 시야가 넓어지면 그만큼 내가 작아 보인다
-  U = VIS / sight;                                // 길이 1 = 내 몸 반지름
-  CX = W / 2; CY = Math.min(H * 0.43, H - VIS - 2 * JR - 70);
-  if (CY < VIS + 50) CY = Math.min(H / 2, VIS + 50);
-  JX = W / 2; JY = H - JR - 44;
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  camera.setViewOffset(w, h, 0, (0.5 - SCREEN_Y) * h, w, h);
+  camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize); resize();
 
-// ───────── 상태. 좌표 단위는 내 몸 반지름
-const me = { x: 0, y: 0, vx: 0, vy: 0 };
-const SPEED = 0.9;                                // 초당 몸 반지름 0.9배
-// 시야가 넓어지면 생명이 떠 있는 범위도 같이 넓어진다 (밀도는 그대로)
-const far = () => sightTo * 3 + 2.3, count = () => Math.round(7.5 * (far() / 7) ** 2);   // 쪼꼬미 밀도 — m6의 절반
-const bfar = () => (sightTo * 4 + 4.7) * 1.29, bcount = () => Math.max(1, Math.round((bfar() / 14.2) ** 2));   // 왕건이는 예전의 5분의 1 — 반지름 14 안에 한 마리꼴
-// 진화 부위. 지금 실제로 작동하는 건 시야뿐 — 나머지는 단계만 올라간다
-const PARTS = [['eye', '시야'], ['ear', '청각'], ['nose', '후각'], ['tail', '꼬리 지느러미'], ['fin', '방향 지느러미'], ['tent', '촉수'], ['mouth', '주둥이'], ['skin', '피부 강화'], ['gut', '소화기관']];
-let lv = {}, picking = false;
-let bits = [], inside = [], gauge = 0, grown = 0, T = 0, glow = 0;
-function mkBit(near) {
-  const a = rand(0, TAU), d = near ? rand(sightTo + 0.5, far()) : rand(far() * 0.75, far());
-  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: 0, vy: 0, wa: rand(0, TAU), wt: rand(0, 3), r: SMALL, ph: rand(0, TAU), hue: rand(165, 205) };   // 쪼꼬미 — 내 크기의 절반
+// ── 맵 — 러닝데드 챕터 스테이지 1 맵을 그대로 뽑아 둔 것 ──
+const dec = (b64, k) => { const s = atob(b64), u8 = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i); const a = new Int16Array(u8.buffer), f = new Float32Array(a.length); for (let i = 0; i < a.length; i++) f[i] = a[i] / k; return f; };
+const map = await (await fetch('map.json')).json();
+renderer.setClearColor(new THREE.Color(map.clear));
+const texs = map.texs.map((t) => { const tx = new THREE.TextureLoader().load(t.url); tx.wrapS = t.ws; tx.wrapT = t.wt; tx.magFilter = t.mag; tx.minFilter = t.min; tx.colorSpace = THREE.NoColorSpace; return tx; });
+for (const L of map.layers) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(dec(L.p, 40), 3));
+  if (L.uv) g.setAttribute('uv', new THREE.BufferAttribute(dec(L.uv, 1000), 2));
+  const m = new THREE.MeshBasicMaterial({ color: L.c, opacity: L.o, transparent: L.tr, depthTest: L.dt, depthWrite: L.dw, side: L.side, alphaTest: L.at, blending: L.bl, map: L.tex >= 0 ? texs[L.tex] : null });
+  if (L.po) { m.polygonOffset = true; m.polygonOffsetFactor = L.po[0]; m.polygonOffsetUnits = L.po[1]; }
+  const mesh = new THREE.Mesh(g, m); mesh.renderOrder = L.ro; mesh.frustumCulled = false; scene.add(mesh);
 }
-// 왕건이 — 나와 똑같이 생긴 생명, 크기는 내 2배. 닿으면 내가 빨려 들어간다
-const BIG = 2, DIE = 1.8;
-// 쪼꼬미·왕건이의 시야 = 내 처음 시야의 3배, 몸 표면부터 잰다. 속도는 덩치에 비례 (쪼꼬미 절반, 왕건이 2배)
-const SMALL = 0.5, SEE = 4.71, SMALL_SP = SPEED * 0.5, BIG_SP = SPEED * 2;
-// 주변에 반응할 상대가 없으면 아무 방향으로나 왔다 갔다 한다
-function roam(b, sp, dt) {
-  b.wt -= dt; if (b.wt <= 0) { b.wa = rand(0, TAU); b.wt = rand(1.5, 4); }
-  steer(b, Math.cos(b.wa) * sp * 0.4, Math.sin(b.wa) * sp * 0.4, dt);
+// 벽 — 선분 [x0, z0, x1, z1]. 가까운 것만 보도록 칸으로 나눠 둔다
+const CELL = 8, wallGrid = new Map(), W = map.walls;
+for (let i = 0; i < W.length; i += 4) {
+  const x0 = Math.floor(Math.min(W[i], W[i + 2]) / CELL), x1 = Math.floor(Math.max(W[i], W[i + 2]) / CELL), z0 = Math.floor(Math.min(W[i + 1], W[i + 3]) / CELL), z1 = Math.floor(Math.max(W[i + 1], W[i + 3]) / CELL);
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const k = x + ',' + z; if (!wallGrid.has(k)) wallGrid.set(k, []); wallGrid.get(k).push(i); }
 }
-function steer(b, tx, ty, dt) { const k = Math.min(1, dt * 4); b.vx += (tx - b.vx) * k; b.vy += (ty - b.vy) * k; b.x += b.vx * dt; b.y += b.vy * dt; }
-function think(dt) {
-  for (const b of bits) {                          // 쪼꼬미: 시야 안의 가장 가까운 더 큰 놈(나·왕건이)에게서 도망
-    let bd = SEE, fx = 0, fy = 0;
-    const look = (x, y, r) => { const dx = b.x - x, dy = b.y - y, d = Math.hypot(dx, dy) || 1e-9, gap = d - b.r - r; if (gap < bd) { bd = gap; fx = dx / d; fy = dy / d; } };
-    if (!dead) look(me.x, me.y, 1);
-    for (const g of bigs) look(g.x, g.y, BIG);
-    if (fx || fy) steer(b, fx * SMALL_SP, fy * SMALL_SP, dt); else roam(b, SMALL_SP, dt);
-  }
-  for (const g of bigs) {                          // 왕건이: 시야 안의 가장 가까운 더 작은 놈(나·쪼꼬미)에게 다가간다
-    let bd = SEE, tx = 0, ty = 0;
-    const look = (x, y, r) => { const dx = x - g.x, dy = y - g.y, d = Math.hypot(dx, dy) || 1e-9, gap = d - BIG - r; if (gap < bd) { bd = gap; tx = dx / d; ty = dy / d; } };
-    if (!dead) look(me.x, me.y, 1);
-    for (const b of bits) { look(b.x, b.y, b.r); if (Math.hypot(b.x - g.x, b.y - g.y) < BIG - b.r * 0.5) b.gone = true; }   // 쪼꼬미는 닿으면 그대로 흡수된다
-    if (tx || ty) steer(g, tx * BIG_SP, ty * BIG_SP, dt); else roam(g, BIG_SP, dt);
+function pushOut(o, r) {                            // 내 원이 벽 선분에 박히면 밖으로 밀어낸다
+  const cx0 = Math.floor((o.x - r) / CELL), cx1 = Math.floor((o.x + r) / CELL), cz0 = Math.floor((o.z - r) / CELL), cz1 = Math.floor((o.z + r) / CELL), seen = new Set();
+  for (let pass = 0; pass < 2; pass++) for (let x = cx0; x <= cx1; x++) for (let z = cz0; z <= cz1; z++) {
+    const list = wallGrid.get(x + ',' + z); if (!list) continue;
+    for (const i of list) {
+      if (pass === 0 && seen.has(i)) continue; seen.add(i);
+      const ax = W[i], az = W[i + 1], bx = W[i + 2], bz = W[i + 3], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1e-9;
+      const t = Math.max(0, Math.min(1, ((o.x - ax) * dx + (o.z - az) * dz) / L2)), px = ax + dx * t, pz = az + dz * t;
+      let ex = o.x - px, ez = o.z - pz; const d = Math.hypot(ex, ez);
+      if (d < r) { if (d < 1e-6) { ex = -dz; ez = dx; } const k = (r - d) / (Math.hypot(ex, ez) || 1); o.x += ex * k; o.z += ez * k; }
+    }
   }
 }
-let bigs = [], dead = 0, eater = null, over = false, eaten = 0, alive = 0;
-function mkBig(near) {
-  const lo = Math.max(SEE + BIG + 1.6, bfar() * 0.8), a = rand(0, TAU), d = near ? rand(lo, Math.max(lo + 1, bfar())) : rand(lo, Math.max(lo + 1, bfar()));   // 생길 때는 나를 못 보는 거리에서
-  return { x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, vx: 0, vy: 0, wa: rand(0, TAU), wt: rand(0, 3), ph: rand(0, TAU), hue: rand(170, 200) };
-}
-function fill(near) {
-  while (bits.length < count()) bits.push(mkBit(near));
-  while (bigs.length < bcount()) bigs.push(mkBig(near));
-}
-// 게이지가 꽉 차면 강화 포인트 하나 — 목록에서 하나를 골라 올린다
-function openEvo() {
-  picking = true; joy.on = false; joy.dx = joy.dy = 0;
-  const box = $('parts'); box.innerHTML = '';
-  for (const [id, name] of PARTS) {
-    const b = document.createElement('button'), n = lv[id] || 0;
-    b.innerHTML = '<span>' + name + '</span><b class="' + (n ? '' : 'zero') + '">' + n + '</b>';
-    b.addEventListener('click', () => pick(id));
-    box.appendChild(b);
-  }
-  $('evo').style.display = 'flex';
-}
-function pick(id) {
-  if (!picking) return;
-  lv[id] = (lv[id] || 0) + 1; grown++; picking = false; $('evo').style.display = 'none';
-  if (id === 'eye') { sightTo = SIGHT * (1 + lv.eye); fill(true); }       // 시야: 처음의 2배, 3배, 4배… (복리 아님)
-}
-function reset() {
-  lv = {}; picking = false; sight = sightTo = SIGHT; U = VIS / sight; $('evo').style.display = 'none';
-  me.x = me.y = me.vx = me.vy = 0; gauge = 0; grown = 0; glow = 0; dead = 0; eater = null; over = false; eaten = 0; alive = 0; inside = []; bits = []; bigs = [];
-  fill(true);
-  $('dead').style.display = 'none'; $('dead').className = '';
-}
-const clock = (t) => ((t / 60) | 0) + '분 ' + ((t % 60) | 0) + '초';
-function showStats() {                            // 죽으면 이번 생의 기록을 보여준다
-  over = true;
-  $('stats').innerHTML = '<div><span>살아남은 시간</span><b>' + clock(alive) + '</b></div><div><span>진화</span><b>' + grown + '번</b></div>' + PARTS.filter((q) => lv[q[0]]).map((q) => '<div style="opacity:.7;font-size:14px;padding:6px 0 6px 14px"><span>' + q[1] + '</span><b>' + lv[q[0]] + '</b></div>').join('') + '<div style="display:none"></div><div><span>흡수한 생명</span><b>' + eaten + '</b></div>';
-  $('dead').className = 'done';
-}
-$('again').addEventListener('click', () => { if (over) reset(); });
-reset();
 
-// ───────── 조작: 화면 아래 패드
-const joy = { on: false, id: -1, ox: 0, oy: 0, dx: 0, dy: 0 };
-const keys = {};
-function setJoy(e) { let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy; const m = Math.hypot(dx, dy); if (m > JR) { dx *= JR / m; dy *= JR / m; } joy.dx = dx; joy.dy = dy; }
-cv.addEventListener('pointerdown', (e) => {
-  if (joy.on || dead > 0 || picking) return;
-  joy.on = true; joy.id = e.pointerId;
-  if (Math.hypot(e.clientX - JX, e.clientY - JY) < JR * 1.8) { joy.ox = JX; joy.oy = JY; } else { joy.ox = e.clientX; joy.oy = e.clientY; }   // 패드 밖을 눌러도 거기서부터 끌면 된다
-  setJoy(e);
-});
-window.addEventListener('pointermove', (e) => { if (joy.on && e.pointerId === joy.id) setJoy(e); });
-const up = (e) => { if (e.pointerId === joy.id) { joy.on = false; joy.dx = joy.dy = 0; } };
+// ── 나 ──
+const me = { x: map.start[0], z: map.start[1], vx: 0, vz: 0, size: STAGES[0].size };
+const meG = new THREE.Group();
+const body = new THREE.Mesh(new THREE.CircleGeometry(0.5, 48), new THREE.MeshBasicMaterial({ color: 0x3fb7c4, depthTest: false, transparent: true }));
+const rim = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.5, 48), new THREE.MeshBasicMaterial({ color: 0x14535a, depthTest: false, transparent: true }));
+const eye = new THREE.Mesh(new THREE.CircleGeometry(0.11, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }));
+const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.06, 20), new THREE.MeshBasicMaterial({ color: 0x111111, depthTest: false, transparent: true }));
+for (const [m, y, ro] of [[body, 0, 100], [rim, 0.0001, 101], [eye, 0.0002, 102], [pupil, 0.0003, 103]]) { m.rotation.x = -Math.PI / 2; m.position.y = y; m.renderOrder = ro; meG.add(m); }
+eye.position.z = -0.22; pupil.position.z = -0.24;
+scene.add(meG);
+
+// ── 시야 — 밖은 어둡고, 경계는 뿌옇게 ──
+const fog = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.ShaderMaterial({
+  transparent: true, depthTest: false, depthWrite: false,
+  uniforms: { c: { value: new THREE.Vector2() }, r: { value: 1 } },
+  vertexShader: 'varying vec2 w; void main() { vec4 p = modelMatrix * vec4(position, 1.0); w = p.xz; gl_Position = projectionMatrix * viewMatrix * p; }',
+  fragmentShader: 'uniform vec2 c; uniform float r; varying vec2 w; void main() { float d = distance(w, c); gl_FragColor = vec4(0.0, 0.0, 0.0, 0.78 * smoothstep(r * 0.55, r, d)); }',
+}));
+fog.rotation.x = -Math.PI / 2; fog.position.y = 0.02; fog.renderOrder = 90; scene.add(fog);
+
+// ── 조작 — 화면 아무 데나 누르고 끌기 ──
+const joy = { on: false, id: -1, ox: 0, oy: 0, dx: 0, dy: 0 }, JR = 54, keys = {};
+const knob = document.createElement('div');
+knob.style.cssText = 'position:fixed;width:108px;height:108px;margin:-54px 0 0 -54px;border-radius:50%;border:2px solid #fff4;pointer-events:none;display:none';
+const dot = document.createElement('div');
+dot.style.cssText = 'position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:#fff5';
+knob.appendChild(dot); document.body.appendChild(knob);
+canvas.addEventListener('pointerdown', (e) => { if (joy.on) return; joy.on = true; joy.id = e.pointerId; joy.ox = e.clientX; joy.oy = e.clientY; joy.dx = joy.dy = 0; knob.style.left = joy.ox + 'px'; knob.style.top = joy.oy + 'px'; knob.style.display = 'block'; dot.style.transform = ''; });
+window.addEventListener('pointermove', (e) => { if (!joy.on || e.pointerId !== joy.id) return; let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy; const m = Math.hypot(dx, dy); if (m > JR) { dx *= JR / m; dy *= JR / m; } joy.dx = dx; joy.dy = dy; dot.style.transform = `translate(${dx}px,${dy}px)`; });
+const up = (e) => { if (e.pointerId === joy.id) { joy.on = false; joy.dx = joy.dy = 0; knob.style.display = 'none'; } };
 window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
 window.addEventListener('keydown', (e) => (keys[e.key.toLowerCase()] = 1)); window.addEventListener('keyup', (e) => (keys[e.key.toLowerCase()] = 0));
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
-function update(dt) {
-  T += dt;
-  if (picking) return;
-  if (sight !== sightTo) { sight += (sightTo - sight) * Math.min(1, dt * 1.6); if (Math.abs(sightTo - sight) < 0.002) sight = sightTo; U = VIS / sight; }
-  if (dead > 0) {                                  // 빨려 들어가는 중 — 끝나면 처음부터
-    dead = Math.max(1e-6, dead - dt); const k = Math.min(1, dt * 3); me.x += (eater.x - me.x) * k; me.y += (eater.y - me.y) * k;
-    if (dead <= 1e-6 && !over) showStats();
-    return;
-  }
-  alive += dt;
-  let ix = joy.dx / JR, iy = joy.dy / JR;
-  if (keys.a || keys.arrowleft) ix -= 1; if (keys.d || keys.arrowright) ix += 1; if (keys.w || keys.arrowup) iy -= 1; if (keys.s || keys.arrowdown) iy += 1;
-  const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
-  const k = Math.min(1, dt * 5);
-  me.vx += (ix * SPEED - me.vx) * k; me.vy += (iy * SPEED - me.vy) * k;
-  me.x += me.vx * dt; me.y += me.vy * dt;
-  think(dt);
-  for (const b of bigs) {
-    const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy) || 1e-9;
-    if (d < 1 + BIG) {                             // 몸이 닿은 만큼 끌린다. 깊이 0.4쯤부터는 전속력으로도 못 빠져나온다
-      const depth = (1 + BIG - d) / 2, pull = SPEED * (0.35 + 1.6 * depth);
-      me.x += dx / d * pull * dt; me.y += dy / d * pull * dt;
-      if (depth >= 0.95) { dead = DIE; eater = b; joy.on = false; joy.dx = joy.dy = 0; me.vx = me.vy = 0; $('dead').style.display = 'flex'; return; }
-    } else if (d > Math.max(bfar(), SEE + BIG + 3) * 1.4) b.gone = true;
-  }
-  bigs = bigs.filter((b) => !b.gone);
-  for (const b of bits) {
-    if (b.gone) continue;
-    const dx = b.x - me.x, dy = b.y - me.y, d = Math.hypot(dx, dy);
-    if (d < 1 + b.r * 0.5) {                       // 몸에 닿으면 흡수
-      b.gone = true; inside.push({ x: dx, y: dy, r: b.r, hue: b.hue, t: 0 });
-      gauge++; eaten++; glow = 1;
-      if (gauge >= FULL) { gauge = 0; glow = 2.2; openEvo(); }
-    } else if (d > far() * 1.25) b.gone = true;
-  }
-  bits = bits.filter((b) => !b.gone);
-  fill(false);
-  for (const p of inside) p.t += dt / 1.1;
-  inside = inside.filter((p) => p.t < 1);
-  glow = Math.max(0, glow - dt * 1.6);
+// ── 단계 버튼 ──
+const fmt = (u) => { const m = u * 0.5; return m < 1 ? Math.round(m * 100) + 'cm' : m.toFixed(m < 10 ? 1 : 0) + 'm'; };   // 1칸 ≈ 0.5m (사람 몸 폭)
+for (let i = 0; i < 10; i++) {
+  const b = document.createElement('button'); b.textContent = i + 1;
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('click', () => setStage(i));
+  $('stages').appendChild(b);
 }
+function setStage(i) {
+  stg = i; const S = STAGES[i];
+  [...$('stages').children].forEach((b, k) => b.classList.toggle('on', k === i));
+  $('stage').textContent = (i + 1) + '단계 · ' + S.nm; $('size').textContent = '몸 폭 ' + fmt(S.size);
+}
+setStage(0);
+let camDist = STAGES[0].dist, sight = STAGES[0].sight;
 
-// 미생물 한 마리 — 나도 먹이도 같은 생김새
-function blob(x, y, R, hue, t, al) {
-  const gr = g.createRadialGradient(x - R * 0.15, y, R * 0.1, x, y, R);
-  gr.addColorStop(0, `hsla(${hue},55%,60%,${al})`); gr.addColorStop(0.8, `hsla(${hue},55%,47%,${al})`); gr.addColorStop(1, `hsla(${hue},60%,34%,${al})`);
-  g.fillStyle = gr; g.beginPath();
-  const n = R > 80 ? 72 : 28;
-  for (let i = 0; i < n; i++) { const a = i / n * TAU, r = R * (1 + 0.03 * Math.sin(a * 3 + t * 1.7) + 0.02 * Math.sin(a * 5 - t * 2.3)); if (i) g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); else g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
-  g.closePath(); g.fill();
-}
-function draw() {
-  g.setTransform(DPR, 0, 0, DPR, 0, 0);
-  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-  // 시야 안쪽만 보인다
-  g.save(); g.beginPath(); g.arc(CX, CY, VIS, 0, TAU); g.clip();
-  g.fillStyle = '#0c2a33'; g.fillRect(CX - VIS, CY - VIS, VIS * 2, VIS * 2);
-  for (const b of bits) {
-    const x = CX + (b.x - me.x) * U, y = CY + (b.y - me.y) * U;
-    if (Math.hypot(x - CX, y - CY) > VIS + b.r * U) continue;
-    blob(x, y, b.r * U, b.hue, T + b.ph, 1);
-  }
-  // 나 — 동그란 점 하나
-  const sp = Math.hypot(me.vx, me.vy), ang = Math.atan2(me.vy, me.vx), st = Math.min(1, sp / SPEED) * 0.11;      // 가는 쪽으로 몸이 끌려 늘어나는 정도
-  const ms = dead > 0 ? Math.max(0.05, dead / DIE) : 1;      // 죽을 때는 녹아 사라진다
-  g.save(); g.translate(CX, CY); g.rotate(ang); g.scale(ms, ms);
-  const gr = g.createRadialGradient(-U * 0.15, 0, U * 0.1, 0, 0, U);
-  const l = 44 + glow * 9;
-  gr.addColorStop(0, `hsl(186,55%,${l + 12}%)`); gr.addColorStop(0.8, `hsl(188,55%,${l}%)`); gr.addColorStop(1, `hsl(190,60%,${l - 12}%)`);
-  g.fillStyle = gr; g.beginPath();
-  // 앞은 잡아끌린 듯 늘어나고 옆은 살짝 홀쭉해진다
-  for (let i = 0; i < 64; i++) { const a = i / 64 * TAU, c = Math.cos(a), sn = Math.sin(a), r = U * (1 + 0.006 * Math.sin(a * 3 + T * 1.7) + 0.004 * Math.sin(a * 5 - T * 2.3) + st * (c > 0 ? c * c : 0) - st * 0.35 * sn * sn); if (i) g.lineTo(Math.cos(a) * r, Math.sin(a) * r); else g.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
-  g.closePath(); g.fill();
-  g.restore();
-  for (const p of inside) {                       // 흡수된 조각이 몸 안으로 빨려 들어가며 녹는다
-    const e = 1 - p.t, k = 0.25 + 0.75 * e;      // 가장자리에서 몸 안쪽으로 미끄러져 들어오며 흐려진다
-    blob(CX + p.x * U * k, CY + p.y * U * k, p.r * U * (0.6 + 0.4 * e), p.hue, T, e * 0.9);
-  }
-  for (const b of bigs) {                         // 큰 놈은 내 위에 겹쳐 그린다 — 들어가면 그 속에 잠긴다
-    const x = CX + (b.x - me.x) * U, y = CY + (b.y - me.y) * U;
-    if (Math.hypot(x - CX, y - CY) > VIS + BIG * U) continue;
-    blob(x, y, BIG * U, b.hue, T * 0.6 + b.ph, 0.8);
-  }
-  g.restore();
-  const eg = g.createRadialGradient(CX, CY, VIS * 0.5, CX, CY, VIS);            // 시야 끝은 어둠으로 번진다
-  eg.addColorStop(0, 'rgba(0,0,0,0)'); eg.addColorStop(0.35, 'rgba(0,0,0,.18)'); eg.addColorStop(0.65, 'rgba(0,0,0,.55)'); eg.addColorStop(0.88, 'rgba(0,0,0,.9)'); eg.addColorStop(1, 'rgba(0,0,0,1)');   // 경계가 뚝 끊기지 않고 뿌옇게 사라진다
-  g.fillStyle = eg; g.beginPath(); g.arc(CX, CY, VIS + 1, 0, TAU); g.fill();
-  // 조작 패드
-  g.strokeStyle = '#ffffff30'; g.lineWidth = 2; g.beginPath(); g.arc(JX, JY, JR, 0, TAU); g.stroke();
-  g.fillStyle = joy.on ? '#ffffff66' : '#ffffff33'; g.beginPath(); g.arc(JX + joy.dx, JY + joy.dy, JR * 0.42, 0, TAU); g.fill();
-  const cells = $('gauge').children;
-  for (let i = 0; i < FULL; i++) cells[i].className = i < gauge ? 'on' : '';
-  $('grow').textContent = grown ? '진화 ' + grown : '';
-}
-
-let last = 0;
+// ── 돌리기 ──
+let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
-  update(dt); draw();
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const S = STAGES[stg], k = Math.min(1, dt * 3);
+  me.size += (S.size - me.size) * k; camDist += (S.dist - camDist) * k; sight += (S.sight - sight) * k;   // 단계를 바꾸면 몸·카메라·시야가 천천히 따라간다
+  let ix = joy.dx / JR, iz = joy.dy / JR;
+  if (keys.a || keys.arrowleft) ix -= 1; if (keys.d || keys.arrowright) ix += 1; if (keys.w || keys.arrowup) iz -= 1; if (keys.s || keys.arrowdown) iz += 1;
+  const m = Math.hypot(ix, iz); if (m > 1) { ix /= m; iz /= m; }
+  const sp = S.speed * (me.size / S.size), a = Math.min(1, dt * 10);
+  me.vx += (ix * sp - me.vx) * a; me.vz += (iz * sp - me.vz) * a;
+  me.x += me.vx * dt; me.z += me.vz * dt;
+  if (S.walls) pushOut(me, me.size / 2);               // 작을 땐 벽에 막히고, 커지면 건물 위로 넘어 다닌다
+  if (Math.hypot(me.vx, me.vz) > sp * 0.2) meG.rotation.y = Math.atan2(-me.vx, -me.vz);
+  meG.position.set(me.x, 0.03, me.z); meG.scale.setScalar(me.size);
+  fog.position.x = me.x; fog.position.z = me.z; fog.material.uniforms.c.value.set(me.x, me.z); fog.material.uniforms.r.value = sight;
+  camera.position.set(me.x, 0, me.z).addScaledVector(BACK, camDist);
+  renderer.render(scene, camera);
 }
-window.__m = { me, get bits() { return bits; }, get gauge() { return gauge; }, get grown() { return grown; }, get bigs() { return bigs; }, get dead() { return dead; }, get over() { return over; }, get lv() { return lv; }, get sight() { return sight; }, get picking() { return picking; } };
+$('load').remove();
+window.__w = { me, STAGES, setStage, get stg() { return stg; } };
 requestAnimationFrame(frame);
-})();
 </script>
 </body>
 </html>
