@@ -34,7 +34,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w1';
+const VER = 'w2';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -42,16 +42,16 @@ $('ver').textContent = VER;
 const PITCH = 50, FOV = 40;
 const RD_DIST = 77.175 * 0.8 * 0.75 * 0.8 * 0.8 * 1.1;     // 러닝데드 동료 0명일 때 카메라 거리 (내 몸 지름 1칸)
 const RD_SPEED = 2.45 * 0.85 * 1.2 * 1.2 * 1.44 * 1.2 * 0.9 * 0.9;   // 러닝데드 내 이동 속도 (칸/초)
-const RD_SIGHT = 7.2;                                       // 러닝데드 내 시야 반지름 (칸)
 const FULL = window.navigator.standalone === true || window.matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
 const SCREEN_Y = FULL ? 0.45 : 0.40;                        // 내 자리 = 화면 위에서 40% (전체 화면에선 45%)
 
-// ── 10단계. 내 몸 지름: 쥐(0.2칸) → 고질라(25칸). 화면 속 내 크기: 러닝데드의 1배 → 4배 ──
-const NAMES = ['쥐', '고양이', '개', '사람', '곰', '코끼리', '트럭', '버스', '빌딩', '고질라'];
+// ── 10단계. 내 몸 폭: 10cm(0.2칸) → 9m(18칸), 단계마다 같은 배율. 화면 속 내 크기: 러닝데드의 1배 → 4배
+//    이동 속도는 맵 기준: 러닝데드 속도의 0.5배(가장 작을 때) → 2배(가장 클 때), 사이는 같은 배율 ──
+const NAMES = ['쥐', '토끼', '고양이', '개', '사람', '곰', '말', '코끼리', '트럭', '괴수'];
 const STAGES = NAMES.map((nm, i) => {
-  const t = i / 9, size = 0.2 * Math.pow(125, t), screenK = Math.pow(4, t);
+  const t = i / 9, size = 0.2 * Math.pow(90, t), screenK = Math.pow(4, t);
   const dist = RD_DIST * size / screenK;                   // 내가 화면에서 러닝데드의 screenK배로 보이게
-  return { nm, size, screenK, dist, speed: RD_SPEED * size, sight: RD_SIGHT * dist / RD_DIST, walls: size < 2.5 };
+  return { nm, size, screenK, dist, speed: RD_SPEED * 0.5 * Math.pow(4, t), walls: size < 2.5 };
 });
 let stg = 0;
 
@@ -115,14 +115,6 @@ for (const [m, y, ro] of [[body, 0, 100], [rim, 0.0001, 101], [eye, 0.0002, 102]
 eye.position.z = -0.22; pupil.position.z = -0.24;
 scene.add(meG);
 
-// ── 시야 — 밖은 어둡고, 경계는 뿌옇게 ──
-const fog = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.ShaderMaterial({
-  transparent: true, depthTest: false, depthWrite: false,
-  uniforms: { c: { value: new THREE.Vector2() }, r: { value: 1 } },
-  vertexShader: 'varying vec2 w; void main() { vec4 p = modelMatrix * vec4(position, 1.0); w = p.xz; gl_Position = projectionMatrix * viewMatrix * p; }',
-  fragmentShader: 'uniform vec2 c; uniform float r; varying vec2 w; void main() { float d = distance(w, c); gl_FragColor = vec4(0.0, 0.0, 0.0, 0.78 * smoothstep(r * 0.55, r, d)); }',
-}));
-fog.rotation.x = -Math.PI / 2; fog.position.y = 0.02; fog.renderOrder = 90; scene.add(fog);
 
 // ── 조작 — 화면 아무 데나 누르고 끌기 ──
 const joy = { on: false, id: -1, ox: 0, oy: 0, dx: 0, dy: 0 }, JR = 54, keys = {};
@@ -152,7 +144,7 @@ function setStage(i) {
   $('stage').textContent = (i + 1) + '단계 · ' + S.nm; $('size').textContent = '몸 폭 ' + fmt(S.size);
 }
 setStage(0);
-let camDist = STAGES[0].dist, sight = STAGES[0].sight;
+let camDist = STAGES[0].dist;
 
 // ── 돌리기 ──
 let last = performance.now();
@@ -160,17 +152,16 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   const S = STAGES[stg], k = Math.min(1, dt * 3);
-  me.size += (S.size - me.size) * k; camDist += (S.dist - camDist) * k; sight += (S.sight - sight) * k;   // 단계를 바꾸면 몸·카메라·시야가 천천히 따라간다
+  me.size += (S.size - me.size) * k; camDist += (S.dist - camDist) * k;   // 단계를 바꾸면 몸·카메라가 천천히 따라간다
   let ix = joy.dx / JR, iz = joy.dy / JR;
   if (keys.a || keys.arrowleft) ix -= 1; if (keys.d || keys.arrowright) ix += 1; if (keys.w || keys.arrowup) iz -= 1; if (keys.s || keys.arrowdown) iz += 1;
   const m = Math.hypot(ix, iz); if (m > 1) { ix /= m; iz /= m; }
-  const sp = S.speed * (me.size / S.size), a = Math.min(1, dt * 10);
+  const sp = S.speed, a = Math.min(1, dt * 10);
   me.vx += (ix * sp - me.vx) * a; me.vz += (iz * sp - me.vz) * a;
   me.x += me.vx * dt; me.z += me.vz * dt;
   if (S.walls) pushOut(me, me.size / 2);               // 작을 땐 벽에 막히고, 커지면 건물 위로 넘어 다닌다
   if (Math.hypot(me.vx, me.vz) > sp * 0.2) meG.rotation.y = Math.atan2(-me.vx, -me.vz);
   meG.position.set(me.x, 0.03, me.z); meG.scale.setScalar(me.size);
-  fog.position.x = me.x; fog.position.z = me.z; fog.material.uniforms.c.value.set(me.x, me.z); fog.material.uniforms.r.value = sight;
   camera.position.set(me.x, 0, me.z).addScaledVector(BACK, camDist);
   renderer.render(scene, camera);
 }
