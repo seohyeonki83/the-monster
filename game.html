@@ -34,7 +34,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w2';
+const VER = 'w3';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -46,12 +46,12 @@ const FULL = window.navigator.standalone === true || window.matchMedia('(display
 const SCREEN_Y = FULL ? 0.45 : 0.40;                        // 내 자리 = 화면 위에서 40% (전체 화면에선 45%)
 
 // ── 10단계. 내 몸 폭: 10cm(0.2칸) → 9m(18칸), 단계마다 같은 배율. 화면 속 내 크기: 러닝데드의 1배 → 4배
-//    이동 속도는 맵 기준: 러닝데드 속도의 0.5배(가장 작을 때) → 2배(가장 클 때), 사이는 같은 배율 ──
+//    이동 속도는 맵 기준: 러닝데드 속도의 0.5배(가장 작을 때) → 3.4배(가장 클 때 — w2의 2배에서 1.7배 더), 사이는 같은 배율 ──
 const NAMES = ['쥐', '토끼', '고양이', '개', '사람', '곰', '말', '코끼리', '트럭', '괴수'];
 const STAGES = NAMES.map((nm, i) => {
   const t = i / 9, size = 0.2 * Math.pow(90, t), screenK = Math.pow(4, t);
   const dist = RD_DIST * size / screenK;                   // 내가 화면에서 러닝데드의 screenK배로 보이게
-  return { nm, size, screenK, dist, speed: RD_SPEED * 0.5 * Math.pow(4, t), walls: size < 2.5 };
+  return { nm, size, screenK, dist, speed: RD_SPEED * 0.5 * Math.pow(6.8, t), walls: size < 2.5 };
 });
 let stg = 0;
 
