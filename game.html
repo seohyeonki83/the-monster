@@ -34,7 +34,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w3';
+const VER = 'w4';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -56,7 +56,7 @@ const STAGES = NAMES.map((nm, i) => {
 let stg = 0;
 
 const canvas = $('cv');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 3000);
@@ -71,31 +71,51 @@ function resize() {
 }
 window.addEventListener('resize', resize); resize();
 
-// ── 맵 — 러닝데드 챕터 스테이지 1 맵을 그대로 뽑아 둔 것 ──
-const dec = (b64, k) => { const s = atob(b64), u8 = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i); const a = new Int16Array(u8.buffer), f = new Float32Array(a.length); for (let i = 0; i < a.length; i++) f[i] = a[i] / k; return f; };
-const map = await (await fetch('map.json')).json();
-renderer.setClearColor(new THREE.Color(map.clear));
-const texs = map.texs.map((t) => { const tx = new THREE.TextureLoader().load(t.url); tx.wrapS = t.ws; tx.wrapT = t.wt; tx.magFilter = t.mag; tx.minFilter = t.min; tx.colorSpace = THREE.NoColorSpace; return tx; });
-for (const L of map.layers) {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(dec(L.p, 40), 3));
-  if (L.uv) g.setAttribute('uv', new THREE.BufferAttribute(dec(L.uv, 1000), 2));
-  const m = new THREE.MeshBasicMaterial({ color: L.c, opacity: L.o, transparent: L.tr, depthTest: L.dt, depthWrite: L.dw, side: L.side, alphaTest: L.at, blending: L.bl, map: L.tex >= 0 ? texs[L.tex] : null });
-  if (L.po) { m.polygonOffset = true; m.polygonOffsetFactor = L.po[0]; m.polygonOffsetUnits = L.po[1]; }
-  const mesh = new THREE.Mesh(g, m); mesh.renderOrder = L.ro; mesh.frustumCulled = false; scene.add(mesh);
+// ── 맵 — 러닝데드 챕터 스테이지 1의 한 단락(시작 자리가 있는 단락)만. 소품 없이 바닥·길·건물 벽만 ──
+const map = await (await fetch('zone.json')).json();
+const [ZX0, ZZ0, ZX1, ZZ1] = map.Z;
+const WALL = 0.25;                                    // 러닝데드 벽 두께
+renderer.setClearColor(0x2a2a2a);                     // 맵 밖
+let ro = 0;
+function rect(x0, z0, x1, z1, color) {               // 땅에 붙은 평평한 네모 (나중에 그린 게 위)
+  x0 = Math.max(x0, ZX0); z0 = Math.max(z0, ZZ0); x1 = Math.min(x1, ZX1); z1 = Math.min(z1, ZZ1);
+  if (x1 <= x0 || z1 <= z0) return;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2); m.renderOrder = ro++; scene.add(m);
 }
-// 벽 — 선분 [x0, z0, x1, z1]. 가까운 것만 보도록 칸으로 나눠 둔다
-const CELL = 8, wallGrid = new Map(), W = map.walls;
+rect(ZX0, ZZ0, ZX1, ZZ1, 0x858585);                   // 보도
+for (const r of map.roads) rect(...r, 0x2b2b2b);      // 길
+const builds = map.B;
+for (const B of builds) rect(B.x0, B.z0, B.x1, B.z1, 0xa7a294);   // 건물 바닥
+// 벽 선분 [x0, z0, x1, z1] — 건물 벽 + 맵 끝
+const W = [];
+for (const B of builds) for (const w of B.walls) W.push(...w);
+const NB = W.length;                                  // 여기까지가 건물 벽 (그림·시야)
+W.push(ZX0, ZZ0, ZX1, ZZ0, ZX1, ZZ0, ZX1, ZZ1, ZX1, ZZ1, ZX0, ZZ1, ZX0, ZZ1, ZX0, ZZ0);   // 맵 끝
+{ // 벽 그림 — 러닝데드처럼 두께 0.25의 검은 띠 (모서리는 반 두께만큼 늘려 이음매를 메운다)
+  const pos = [];
+  for (let i = 0; i < NB; i += 4) {
+    let ax = W[i], az = W[i + 1], bx = W[i + 2], bz = W[i + 3]; const L = Math.hypot(bx - ax, bz - az); if (L < 1e-6) continue;
+    const ux = (bx - ax) / L, uz = (bz - az) / L, h = WALL / 2, nx = -uz * h, nz = ux * h;
+    ax -= ux * h; az -= uz * h; bx += ux * h; bz += uz * h;
+    pos.push(ax + nx, 0, az + nz, bx + nx, 0, bz + nz, bx - nx, 0, bz - nz, ax + nx, 0, az + nz, bx - nx, 0, bz - nz, ax - nx, 0, az - nz);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x111111, side: THREE.DoubleSide, depthTest: false, depthWrite: false })); m.renderOrder = ro++; m.frustumCulled = false; scene.add(m);
+}
+// 부딪힘 — 가까운 벽만 보도록 칸으로 나눠 둔다
+const CELL = 8, wallGrid = new Map();
 for (let i = 0; i < W.length; i += 4) {
   const x0 = Math.floor(Math.min(W[i], W[i + 2]) / CELL), x1 = Math.floor(Math.max(W[i], W[i + 2]) / CELL), z0 = Math.floor(Math.min(W[i + 1], W[i + 3]) / CELL), z1 = Math.floor(Math.max(W[i + 1], W[i + 3]) / CELL);
   for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const k = x + ',' + z; if (!wallGrid.has(k)) wallGrid.set(k, []); wallGrid.get(k).push(i); }
 }
-function pushOut(o, r) {                            // 내 원이 벽 선분에 박히면 밖으로 밀어낸다
-  const cx0 = Math.floor((o.x - r) / CELL), cx1 = Math.floor((o.x + r) / CELL), cz0 = Math.floor((o.z - r) / CELL), cz1 = Math.floor((o.z + r) / CELL), seen = new Set();
+function pushOut(o, r) {                            // 내 원이 벽 선분에 박히면 밖으로 밀어낸다 (벽 두께의 반만큼 더)
+  r += WALL / 2;
+  const cx0 = Math.floor((o.x - r) / CELL), cx1 = Math.floor((o.x + r) / CELL), cz0 = Math.floor((o.z - r) / CELL), cz1 = Math.floor((o.z + r) / CELL);
   for (let pass = 0; pass < 2; pass++) for (let x = cx0; x <= cx1; x++) for (let z = cz0; z <= cz1; z++) {
     const list = wallGrid.get(x + ',' + z); if (!list) continue;
     for (const i of list) {
-      if (pass === 0 && seen.has(i)) continue; seen.add(i);
+      if (i >= NB) continue;                         // 맵 끝은 아래에서 따로
       const ax = W[i], az = W[i + 1], bx = W[i + 2], bz = W[i + 3], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1e-9;
       const t = Math.max(0, Math.min(1, ((o.x - ax) * dx + (o.z - az) * dz) / L2)), px = ax + dx * t, pz = az + dz * t;
       let ex = o.x - px, ez = o.z - pz; const d = Math.hypot(ex, ez);
@@ -103,15 +123,78 @@ function pushOut(o, r) {                            // 내 원이 벽 선분에 
     }
   }
 }
+function clampMap(o, r) {                             // 맵 끝 — 어떤 크기든 못 나간다
+  r = Math.min(r, (ZX1 - ZX0) / 2 - 0.01, (ZZ1 - ZZ0) / 2 - 0.01);
+  o.x = Math.max(ZX0 + r, Math.min(ZX1 - r, o.x)); o.z = Math.max(ZZ0 + r, Math.min(ZZ1 - r, o.z));
+}
+// 시작 자리 — 단락 안 아무 데나. 건물 안·벽 근처는 빼고
+function spawn() {
+  for (let n = 0; n < 500; n++) {
+    const x = ZX0 + 1 + Math.random() * (ZX1 - ZX0 - 2), z = ZZ0 + 1 + Math.random() * (ZZ1 - ZZ0 - 2);
+    if (!builds.some((B) => x > B.x0 - 0.8 && x < B.x1 + 0.8 && z > B.z0 - 0.8 && z < B.z1 + 0.8)) return [x, z];
+  }
+  return [(ZX0 + ZX1) / 2, (ZZ0 + ZZ1) / 2];
+}
+
+// ── 시야 — 러닝데드처럼: 내 자리에서 빛줄기를 쏴 벽에 막히는 곳까지만 보이고, 나머지는 어둡게 ──
+//    반경 = 러닝데드 시야(7.2칸)의 60% × (지금 카메라 거리 ÷ 러닝데드 카메라 거리) — 카메라가 멀어진 만큼 같이 늘어난다
+const RD_SIGHT = 7.2, SIGHT_K = 0.6, FOG = 0.68, VIEW_RAYS = 120;
+const sightR = (dist) => RD_SIGHT * SIGHT_K * dist / RD_DIST;
+const visPos = new Float32Array((VIEW_RAYS + 4 * NB / 4 * 3 + 16) * 9);
+const visGeo = new THREE.BufferGeometry(); visGeo.setAttribute('position', new THREE.BufferAttribute(visPos, 3));
+const visMesh = new THREE.Mesh(visGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+  stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }));
+visMesh.renderOrder = 900; visMesh.frustumCulled = false; scene.add(visMesh);
+const fog = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x0b0b0d, transparent: true, opacity: FOG, depthTest: false, depthWrite: false,
+  stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.KeepStencilOp, stencilFail: THREE.KeepStencilOp }));
+fog.rotation.x = -Math.PI / 2; fog.renderOrder = 901; fog.frustumCulled = false; scene.add(fog);
+const angs = [];
+function castRay(ox, oz, dx, dz, R, segs) {         // 가장 가까운 벽까지 거리 (없으면 R)
+  let best = R;
+  for (const i of segs) {
+    const ax = W[i], az = W[i + 1], ex = W[i + 2] - ax, ez = W[i + 3] - az;
+    const den = dx * ez - dz * ex; if (Math.abs(den) < 1e-12) continue;
+    const wx = ax - ox, wz = az - oz, t = (wx * ez - wz * ex) / den, u = (wx * dz - wz * dx) / den;
+    if (t > 0 && t < best && u >= -1e-6 && u <= 1 + 1e-6) best = t;
+  }
+  return best;
+}
+function updateSight(ox, oz, R, blockByWalls) {
+  const segs = [];
+  for (let i = 0; i < W.length; i += 4) {           // 반경 안에 걸치는 벽만
+    if (!blockByWalls && i < NB) continue;
+    const ax = W[i], az = W[i + 1], dx = W[i + 2] - ax, dz = W[i + 3] - az, L2 = dx * dx + dz * dz || 1e-9;
+    const t = Math.max(0, Math.min(1, ((ox - ax) * dx + (oz - az) * dz) / L2));
+    if (Math.hypot(ox - ax - dx * t, oz - az - dz * t) < R) segs.push(i);
+  }
+  angs.length = 0;
+  for (let k = 0; k < VIEW_RAYS; k++) angs.push(k / VIEW_RAYS * Math.PI * 2);
+  for (const i of segs) for (const j of [0, 2]) {     // 벽 끝(모서리)마다 양옆으로 한 줄씩 — 그림자 경계가 정확하게
+    const px = W[i + j], pz = W[i + j + 1]; if (Math.hypot(px - ox, pz - oz) > R) continue;
+    const a = Math.atan2(pz - oz, px - ox); angs.push(a - 1e-4, a + 1e-4);
+  }
+  angs.sort((a, b) => a - b);
+  const n = Math.min(angs.length, visPos.length / 9);
+  let px = 0, pz = 0, fx = 0, fz = 0, v = 0;
+  for (let k = 0; k <= n; k++) {
+    const a = angs[k % n], dx = Math.cos(a), dz = Math.sin(a), t = castRay(ox, oz, dx, dz, R, segs);
+    const hx = ox + dx * t, hz = oz + dz * t;
+    if (k > 0) { visPos.set([ox, 0, oz, px, 0, pz, hx, 0, hz], v); v += 9; }
+    px = hx; pz = hz;
+  }
+  visGeo.setDrawRange(0, v / 3); visGeo.attributes.position.needsUpdate = true;
+  fog.position.set(ox, 0, oz);
+}
 
 // ── 나 ──
-const me = { x: map.start[0], z: map.start[1], vx: 0, vz: 0, size: STAGES[0].size };
+const [SX, SZ] = spawn();
+const me = { x: SX, z: SZ, vx: 0, vz: 0, size: STAGES[0].size };
 const meG = new THREE.Group();
 const body = new THREE.Mesh(new THREE.CircleGeometry(0.5, 48), new THREE.MeshBasicMaterial({ color: 0x3fb7c4, depthTest: false, transparent: true }));
 const rim = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.5, 48), new THREE.MeshBasicMaterial({ color: 0x14535a, depthTest: false, transparent: true }));
 const eye = new THREE.Mesh(new THREE.CircleGeometry(0.11, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }));
 const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.06, 20), new THREE.MeshBasicMaterial({ color: 0x111111, depthTest: false, transparent: true }));
-for (const [m, y, ro] of [[body, 0, 100], [rim, 0.0001, 101], [eye, 0.0002, 102], [pupil, 0.0003, 103]]) { m.rotation.x = -Math.PI / 2; m.position.y = y; m.renderOrder = ro; meG.add(m); }
+for (const [m, y, ro] of [[body, 0, 1000], [rim, 0.0001, 1001], [eye, 0.0002, 1002], [pupil, 0.0003, 1003]]) { m.rotation.x = -Math.PI / 2; m.position.y = y; m.renderOrder = ro; meG.add(m); }
 eye.position.z = -0.22; pupil.position.z = -0.24;
 scene.add(meG);
 
@@ -160,13 +243,16 @@ function frame(now) {
   me.vx += (ix * sp - me.vx) * a; me.vz += (iz * sp - me.vz) * a;
   me.x += me.vx * dt; me.z += me.vz * dt;
   if (S.walls) pushOut(me, me.size / 2);               // 작을 땐 벽에 막히고, 커지면 건물 위로 넘어 다닌다
+  clampMap(me, me.size / 2);
   if (Math.hypot(me.vx, me.vz) > sp * 0.2) meG.rotation.y = Math.atan2(-me.vx, -me.vz);
   meG.position.set(me.x, 0.03, me.z); meG.scale.setScalar(me.size);
   camera.position.set(me.x, 0, me.z).addScaledVector(BACK, camDist);
+  updateSight(me.x, me.z, sightR(camDist), S.walls);   // 건물 위로 넘어 다닐 만큼 커지면 벽이 시야를 안 가린다
+  fog.scale.setScalar(camDist * 12);
   renderer.render(scene, camera);
 }
 $('load').remove();
-window.__w = { me, STAGES, setStage, get stg() { return stg; } };
+window.__w = { me, STAGES, setStage, sightR, get camDist() { return camDist; }, map, get stg() { return stg; } };
 requestAnimationFrame(frame);
 </script>
 </body>
