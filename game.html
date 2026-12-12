@@ -20,7 +20,9 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 #top { position: fixed; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 0; pointer-events: none; display: flex; justify-content: space-between; align-items: baseline; text-shadow: 0 1px 3px #000c; }
 #stage { font-size: 20px; font-weight: 800; }
 #size { font-size: 13px; opacity: .8; margin-left: 8px; }
-#ver { font-size: 12px; opacity: .55; }
+#ver { font-size: 12px; opacity: .55; display: block; margin-top: 2px; }
+#mm { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 8px); right: 16px; width: 88px; height: 88px; border-radius: 50%; box-shadow: 0 0 0 1px #ffffff40; background: #000; }
+#mm.big { top: 50%; left: 50%; right: auto; transform: translate(-50%, -50%); border-radius: 8px; }
 #stages { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); display: flex; justify-content: center; gap: 5px; padding: 0 8px; }
 #stages button { flex: 1; max-width: 38px; height: 38px; border-radius: 10px; border: 1.5px solid #ffffff40; background: #000a; color: #fff; font-size: 15px; font-weight: 800; font-family: inherit; padding: 0; }
 #stages button.on { background: #7be06a; color: #0a1a0c; border-color: #7be06a; }
@@ -29,12 +31,13 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 </head>
 <body>
 <canvas id="cv"></canvas>
-<div id="top"><div><span id="stage"></span><span id="size"></span></div><span id="ver"></span></div>
+<div id="top"><div><span id="stage"></span><span id="size"></span><span id="ver"></span></div></div>
+<canvas id="mm"></canvas>
 <div id="stages"></div>
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w4';
+const VER = 'w5';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -51,7 +54,7 @@ const NAMES = ['쥐', '토끼', '고양이', '개', '사람', '곰', '말', '코
 const STAGES = NAMES.map((nm, i) => {
   const t = i / 9, size = 0.2 * Math.pow(90, t), screenK = Math.pow(4, t);
   const dist = RD_DIST * size / screenK;                   // 내가 화면에서 러닝데드의 screenK배로 보이게
-  return { nm, size, screenK, dist, speed: RD_SPEED * 0.5 * Math.pow(6.8, t), walls: size < 2.5 };
+  return { nm, size, screenK, dist, speed: RD_SPEED * 0.5 * Math.pow(6.8, t), walls: size < 2.5, under: i < 2 };
 });
 let stg = 0;
 
@@ -123,6 +126,55 @@ function pushOut(o, r) {                            // 내 원이 벽 선분에 
     }
   }
 }
+// ── 자동차 — 러닝데드 차 그림. 길 가장자리에 세워 둔다 (판마다 자리가 달라진다) ──
+//    2단계까지는 차 밑으로 들어갈 수 있고, 3~6단계는 차에 막히고, 7단계부터는 차 위로 넘어 다닌다
+const CAR_L = 2.8 * 0.8 * 0.9, CAR_W = 1.5 * 0.8 * 0.9;    // 러닝데드 차 길이·폭 (칸)
+const cars = [];
+{
+  const inRoad = (x, z, R) => x > R[0] && x < R[2] && z > R[1] && z < R[3];
+  const roads = map.roads.map((r) => [Math.max(r[0], ZX0), Math.max(r[1], ZZ0), Math.min(r[2], ZX1), Math.min(r[3], ZZ1)]).filter((r) => r[2] - r[0] > 1 && r[3] - r[1] > 1);
+  for (const R of roads) {
+    const horiz = R[2] - R[0] > R[3] - R[1], a0 = horiz ? R[0] : R[1], a1 = horiz ? R[2] : R[3];
+    for (const edge of [0, 1]) {
+      const off = horiz ? (edge ? R[3] - CAR_W / 2 - 0.15 : R[1] + CAR_W / 2 + 0.15) : (edge ? R[2] - CAR_W / 2 - 0.15 : R[0] + CAR_W / 2 + 0.15);
+      for (let t = a0 + 2 + Math.random() * 4; t < a1 - 2; t += CAR_L + 0.6 + Math.random() * 5) {
+        if (Math.random() < 0.45) continue;
+        const x = horiz ? t : off, z = horiz ? off : t, h = horiz ? (edge ? 0 : Math.PI) : (edge ? Math.PI / 2 : -Math.PI / 2);
+        const cs = [[CAR_L / 2 + 0.4, CAR_W / 2], [-CAR_L / 2 - 0.4, CAR_W / 2], [CAR_L / 2 + 0.4, -CAR_W / 2], [-CAR_L / 2 - 0.4, -CAR_W / 2]].map(([u, v]) => horiz ? [x + u, z + v] : [x + v, z + u]);
+        if (roads.some((o) => o !== R && cs.some(([px, pz]) => inRoad(px, pz, [o[0] - 0.5, o[1] - 0.5, o[2] + 0.5, o[3] + 0.5])))) continue;   // 교차로는 비운다
+        cars.push({ x, z, h, k: Math.floor(Math.random() * 16) });
+      }
+    }
+  }
+}
+const CAR_RO = 60;                                    // 차는 벽 위, 시야 어둠 아래
+{
+  const tex = new THREE.TextureLoader().load('cars.png'); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const pos = [], uv = [], idx = [];
+  for (const c of cars) {
+    const fx = Math.cos(c.h), fz = Math.sin(c.h), L = CAR_L / 2, Wd = CAR_W / 2, n = pos.length / 3;
+    const u0 = (c.k % 4) / 4, v1 = 1 - Math.floor(c.k / 4) / 4, u1 = u0 + 0.25, v0 = v1 - 0.25;
+    for (const [a, b, u, v] of [[-L, -Wd, u0, v1], [L, -Wd, u1, v1], [L, Wd, u1, v0], [-L, Wd, u0, v0]]) { pos.push(c.x + fx * a - fz * b, 0, c.z + fz * a + fx * b); uv.push(u, v); }
+    idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  // 차를 그린 자리엔 스텐실 2번 칸을 켠다 — 차 밑에 들어간 내 모습을 그 자리에만 비춰 보이게
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+    stencilWrite: true, stencilRef: 2, stencilWriteMask: 2, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }));
+  m.renderOrder = CAR_RO; m.frustumCulled = false; scene.add(m);
+}
+function carHit(o, r, push) {                         // 내 원이 차 네모와 겹치나 (push면 밖으로 밀어낸다)
+  let hit = false;
+  for (const c of cars) {
+    const dx = o.x - c.x, dz = o.z - c.z; if (Math.abs(dx) > CAR_L + r || Math.abs(dz) > CAR_L + r) continue;
+    const fx = Math.cos(c.h), fz = Math.sin(c.h), u = dx * fx + dz * fz, v = -dx * fz + dz * fx, L = CAR_L / 2, Wd = CAR_W / 2;
+    const cu = Math.max(-L, Math.min(L, u)), cv = Math.max(-Wd, Math.min(Wd, v)); let eu = u - cu, ev = v - cv, d = Math.hypot(eu, ev);
+    if (d >= r) continue; hit = true; if (!push) continue;
+    if (d < 1e-6) { const pu = L - Math.abs(u), pv = Wd - Math.abs(v); if (pu < pv) { eu = Math.sign(u) || 1; ev = 0; d = -pu; } else { eu = 0; ev = Math.sign(v) || 1; d = -pv; } const k = r - d; o.x += (eu * fx - ev * fz) * k; o.z += (eu * fz + ev * fx) * k; continue; }
+    const k = (r - d) / d; o.x += (eu * fx - ev * fz) * k; o.z += (eu * fz + ev * fx) * k;
+  }
+  return hit;
+}
 function clampMap(o, r) {                             // 맵 끝 — 어떤 크기든 못 나간다
   r = Math.min(r, (ZX1 - ZX0) / 2 - 0.01, (ZZ1 - ZZ0) / 2 - 0.01);
   o.x = Math.max(ZX0 + r, Math.min(ZX1 - r, o.x)); o.z = Math.max(ZZ0 + r, Math.min(ZZ1 - r, o.z));
@@ -131,7 +183,7 @@ function clampMap(o, r) {                             // 맵 끝 — 어떤 크�
 function spawn() {
   for (let n = 0; n < 500; n++) {
     const x = ZX0 + 1 + Math.random() * (ZX1 - ZX0 - 2), z = ZZ0 + 1 + Math.random() * (ZZ1 - ZZ0 - 2);
-    if (!builds.some((B) => x > B.x0 - 0.8 && x < B.x1 + 0.8 && z > B.z0 - 0.8 && z < B.z1 + 0.8)) return [x, z];
+    if (!builds.some((B) => x > B.x0 - 0.8 && x < B.x1 + 0.8 && z > B.z0 - 0.8 && z < B.z1 + 0.8) && !carHit({ x, z }, 0.8, false)) return [x, z];
   }
   return [(ZX0 + ZX1) / 2, (ZZ0 + ZZ1) / 2];
 }
@@ -143,10 +195,10 @@ const sightR = (dist) => RD_SIGHT * SIGHT_K * dist / RD_DIST;
 const visPos = new Float32Array((VIEW_RAYS + 4 * NB / 4 * 3 + 16) * 9);
 const visGeo = new THREE.BufferGeometry(); visGeo.setAttribute('position', new THREE.BufferAttribute(visPos, 3));
 const visMesh = new THREE.Mesh(visGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
-  stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }));
+  stencilWrite: true, stencilRef: 1, stencilWriteMask: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }));
 visMesh.renderOrder = 900; visMesh.frustumCulled = false; scene.add(visMesh);
 const fog = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x0b0b0d, transparent: true, opacity: FOG, depthTest: false, depthWrite: false,
-  stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.KeepStencilOp, stencilFail: THREE.KeepStencilOp }));
+  stencilWrite: true, stencilRef: 1, stencilWriteMask: 0, stencilFuncMask: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.KeepStencilOp, stencilFail: THREE.KeepStencilOp }));
 fog.rotation.x = -Math.PI / 2; fog.renderOrder = 901; fog.frustumCulled = false; scene.add(fog);
 const angs = [];
 function castRay(ox, oz, dx, dz, R, segs) {         // 가장 가까운 벽까지 거리 (없으면 R)
@@ -186,6 +238,60 @@ function updateSight(ox, oz, R, blockByWalls) {
   fog.position.set(ox, 0, oz);
 }
 
+// ── 미니맵 — 러닝데드 챕터처럼: 동그란 창, 나는 늘 한가운데. 못 가 본 곳 = 새까맣게 · 가 본 곳 = 어둡게 · 지금 보이는 곳 = 밝게. 나 = 빨간 점
+//    비추는 넓이는 카메라처럼 단계에 따라 늘어난다. 누르면 단락 전체를 크게, 다시 누르면 제자리 ──
+const MM_SIDE = 88, MM_CELL = 0.5, MM_LS = 6, MM_RD_VIEW = 50;   // 창 크기(px) · 가 본 곳 기록 칸(칸) · 바탕 그림 배율(px/칸) · 러닝데드 카메라일 때 창이 비추는 넓이(칸)
+const mmEl = $('mm'), mmCtx = mmEl.getContext('2d'), mmDpr = Math.min(window.devicePixelRatio || 1, 3);
+const mmW = Math.ceil((ZX1 - ZX0) / MM_CELL), mmH = Math.ceil((ZZ1 - ZZ0) / MM_CELL), explored = new Uint8Array(mmW * mmH);
+const mmFog = document.createElement('canvas'); mmFog.width = mmW; mmFog.height = mmH;
+const mmFogCtx = mmFog.getContext('2d'), mmImg = mmFogCtx.createImageData(mmW, mmH);
+let mmDirty = true, mmBig = false, mmT = 0;
+function mmLayer(ground, road, house, other) {
+  const c = document.createElement('canvas'); c.width = Math.ceil((ZX1 - ZX0) * MM_LS); c.height = Math.ceil((ZZ1 - ZZ0) * MM_LS);
+  const g = c.getContext('2d'), X = (x) => (x - ZX0) * MM_LS, Z = (z) => (z - ZZ0) * MM_LS;
+  g.fillStyle = ground; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = road; for (const [x0, z0, x1, z1] of map.roads) g.fillRect(X(x0), Z(z0), (x1 - x0) * MM_LS, (z1 - z0) * MM_LS);
+  for (const B of builds) { if (B.type === 'room') continue; g.fillStyle = B.type === 'house' ? house : other; g.fillRect(X(B.x0), Z(B.z0), (B.x1 - B.x0) * MM_LS, (B.z1 - B.z0) * MM_LS); }
+  return c;
+}
+const mmDim = mmLayer('#303036', '#27272c', '#141417', '#1b1b20'), mmLit = mmLayer('#9c9ca4', '#85858d', '#3a3a42', '#4c4c56');
+const mmMask = document.createElement('canvas'), mmMaskCtx = mmMask.getContext('2d');
+function exploreAround(x, z, R) {                     // 둘레 R 안의 칸을 '가 본 곳'으로
+  const cx0 = Math.max(0, Math.floor((x - R - ZX0) / MM_CELL)), cx1 = Math.min(mmW - 1, Math.floor((x + R - ZX0) / MM_CELL));
+  const cz0 = Math.max(0, Math.floor((z - R - ZZ0) / MM_CELL)), cz1 = Math.min(mmH - 1, Math.floor((z + R - ZZ0) / MM_CELL));
+  for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
+    const px = ZX0 + (cx + 0.5) * MM_CELL - x, pz = ZZ0 + (cz + 0.5) * MM_CELL - z, k = cz * mmW + cx;
+    if (!explored[k] && px * px + pz * pz <= R * R) { explored[k] = 1; mmDirty = true; }
+  }
+}
+function mmSize() {
+  if (!mmBig) return [MM_SIDE, MM_SIDE];
+  const k = Math.min((window.innerWidth - 32) / (ZX1 - ZX0), (window.innerHeight * 0.7) / (ZZ1 - ZZ0));
+  return [Math.round((ZX1 - ZX0) * k), Math.round((ZZ1 - ZZ0) * k)];
+}
+function drawMinimap(R) {
+  const [sw, sh] = mmSize(), W = Math.round(sw * mmDpr), H = Math.round(sh * mmDpr);
+  if (mmEl.width !== W || mmEl.height !== H) { mmEl.width = W; mmEl.height = H; mmEl.style.width = sw + 'px'; mmEl.style.height = sh + 'px'; }
+  if (mmDirty) { const d = mmImg.data; for (let i = 0; i < explored.length; i++) d[i * 4 + 3] = explored[i] ? 255 : 0; mmFogCtx.putImageData(mmImg, 0, 0); mmDirty = false; }
+  // 화면 px = (월드 - 왼쪽 위) × sc
+  let sc, x0, z0;
+  if (mmBig) { sc = W / (ZX1 - ZX0); x0 = ZX0; z0 = ZZ0; }
+  else { const V = Math.min(100, MM_RD_VIEW * camDist / RD_DIST); sc = W / V; x0 = me.x - V / 2; z0 = me.z - V / 2; }
+  const T = (g, k) => g.setTransform(sc / k, 0, 0, sc / k, (ZX0 - x0) * sc, (ZZ0 - z0) * sc);
+  const g = mmCtx;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#000'; g.fillRect(0, 0, W, H);                       // 못 가 본 곳
+  if (mmMask.width !== W || mmMask.height !== H) { mmMask.width = W; mmMask.height = H; }
+  const m = mmMaskCtx; m.setTransform(1, 0, 0, 1, 0, 0); m.globalCompositeOperation = 'source-over'; m.clearRect(0, 0, W, H);
+  T(m, MM_LS); m.drawImage(mmDim, 0, 0);
+  m.globalCompositeOperation = 'destination-in'; m.imageSmoothingEnabled = true; T(m, 1 / MM_CELL); m.drawImage(mmFog, 0, 0);   // 가 본 칸만 남긴다
+  g.drawImage(mmMask, 0, 0);                                                                              // 가 본 곳
+  const mx = (me.x - x0) * sc, mz = (me.z - z0) * sc;
+  g.save(); g.beginPath(); g.arc(mx, mz, R * sc, 0, Math.PI * 2); g.clip(); T(g, MM_LS); g.drawImage(mmLit, 0, 0); g.restore();   // 지금 보이는 곳
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const r = 3.2 * mmDpr; g.beginPath(); g.arc(mx, mz, r, 0, Math.PI * 2); g.fillStyle = '#ff3b30'; g.fill(); g.lineWidth = mmDpr; g.strokeStyle = 'rgba(255, 255, 255, 0.9)'; g.stroke();   // 나
+}
+mmEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); mmBig = !mmBig; mmEl.classList.toggle('big', mmBig); mmT = 0; });
+
 // ── 나 ──
 const [SX, SZ] = spawn();
 const me = { x: SX, z: SZ, vx: 0, vz: 0, size: STAGES[0].size };
@@ -197,6 +303,16 @@ const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.06, 20), new THREE.MeshB
 for (const [m, y, ro] of [[body, 0, 1000], [rim, 0.0001, 1001], [eye, 0.0002, 1002], [pupil, 0.0003, 1003]]) { m.rotation.x = -Math.PI / 2; m.position.y = y; m.renderOrder = ro; meG.add(m); }
 eye.position.z = -0.22; pupil.position.z = -0.24;
 scene.add(meG);
+// 차 밑에 들어갔을 때 — 차가 나를 가린 자리에만 내 모습을 반투명하게 (다른 게임들처럼 가린 것 너머로 위치가 보이게)
+const ghostG = new THREE.Group(), gst = { stencilWrite: true, stencilRef: 2, stencilFuncMask: 2, stencilWriteMask: 0, stencilFunc: THREE.EqualStencilFunc, depthTest: false, depthWrite: false, transparent: true };
+const gBody = new THREE.Mesh(new THREE.CircleGeometry(0.5, 48), new THREE.MeshBasicMaterial({ color: 0x3fb7c4, opacity: 0.5, ...gst }));
+const gRim = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, opacity: 0.9, ...gst }));
+for (const [m, ro] of [[gBody, 1100], [gRim, 1101]]) { m.rotation.x = -Math.PI / 2; m.renderOrder = ro; ghostG.add(m); }
+ghostG.visible = false; scene.add(ghostG);
+const meParts = [body, rim, eye, pupil];
+function meLayer(under) {                             // 차 밑이면 나를 차보다 먼저 그려서 차에 가려지게
+  meParts.forEach((m, i) => (m.renderOrder = (under ? CAR_RO - 4 : 1000) + i)); ghostG.visible = under;
+}
 
 
 // ── 조작 — 화면 아무 데나 누르고 끌기 ──
@@ -243,16 +359,20 @@ function frame(now) {
   me.vx += (ix * sp - me.vx) * a; me.vz += (iz * sp - me.vz) * a;
   me.x += me.vx * dt; me.z += me.vz * dt;
   if (S.walls) pushOut(me, me.size / 2);               // 작을 땐 벽에 막히고, 커지면 건물 위로 넘어 다닌다
+  if (S.walls && !S.under) carHit(me, me.size / 2, true);   // 3~6단계는 차에 막힌다
   clampMap(me, me.size / 2);
+  meLayer(S.under && carHit(me, me.size / 2, false));
   if (Math.hypot(me.vx, me.vz) > sp * 0.2) meG.rotation.y = Math.atan2(-me.vx, -me.vz);
-  meG.position.set(me.x, 0.03, me.z); meG.scale.setScalar(me.size);
+  meG.position.set(me.x, 0.03, me.z); meG.scale.setScalar(me.size); ghostG.position.copy(meG.position); ghostG.scale.setScalar(me.size);
   camera.position.set(me.x, 0, me.z).addScaledVector(BACK, camDist);
   updateSight(me.x, me.z, sightR(camDist), S.walls);   // 건물 위로 넘어 다닐 만큼 커지면 벽이 시야를 안 가린다
   fog.scale.setScalar(camDist * 12);
+  exploreAround(me.x, me.z, sightR(camDist));
+  if ((mmT -= dt) <= 0) { mmT = 0.1; drawMinimap(sightR(camDist)); }   // 미니맵은 0.1초마다
   renderer.render(scene, camera);
 }
 $('load').remove();
-window.__w = { me, STAGES, setStage, sightR, get camDist() { return camDist; }, map, get stg() { return stg; } };
+window.__w = { me, STAGES, setStage, sightR, cars, carHit, ghostG, get mmBig() { return mmBig; }, get camDist() { return camDist; }, map, get stg() { return stg; } };
 requestAnimationFrame(frame);
 </script>
 </body>
