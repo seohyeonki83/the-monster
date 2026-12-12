@@ -37,7 +37,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w5';
+const VER = 'w6';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -52,8 +52,9 @@ const SCREEN_Y = FULL ? 0.45 : 0.40;                        // 내 자리 = 화�
 //    이동 속도는 맵 기준: 러닝데드 속도의 0.5배(가장 작을 때) → 3.4배(가장 클 때 — w2의 2배에서 1.7배 더), 사이는 같은 배율 ──
 const NAMES = ['쥐', '토끼', '고양이', '개', '사람', '곰', '말', '코끼리', '트럭', '괴수'];
 const STAGES = NAMES.map((nm, i) => {
-  const t = i / 9, size = 0.2 * Math.pow(90, t), screenK = Math.pow(4, t);
-  const dist = RD_DIST * size / screenK;                   // 내가 화면에서 러닝데드의 screenK배로 보이게
+  const t = i / 9, camSize = 0.2 * Math.pow(90, t), screenK = Math.pow(4, t);
+  const dist = RD_DIST * camSize / screenK;                // 카메라 거리는 w4 그대로 (몸 폭 10cm → 9m 기준)
+  const size = 0.2 / 3 * Math.pow(270, t);                 // w6: 내 몸 — 1단계는 3분의 1(약 3cm), 10단계는 그대로 9m, 사이는 같은 배율
   return { nm, size, screenK, dist, speed: RD_SPEED * 0.5 * Math.pow(6.8, t), walls: size < 2.5, under: i < 2 };
 });
 let stg = 0;
