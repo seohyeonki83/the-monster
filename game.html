@@ -37,7 +37,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w9';
+const VER = 'w10';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -261,7 +261,7 @@ function updateSight(ox, oz, R, blockByWalls) {
 //   길거리 사람: 자리(활동 영역, 한 변 약 6칸)가 처음 자리에서 7~20칸 안을 4~12초마다 옮겨 다니고, 사람은 그 안을 천천히 서성인다 (무리는 같이 옮겨 간다)
 //   건물 안 사람: 문이 잠겨 있으니 그 건물 안만 서성인다. 수와 섞임은 러닝데드 챕터 표를 이 단락 넓이만큼 줄여서
 const HUMAN_STAGE = 4;                                // 0부터 센 단계 — 5단계 '사람'
-const H_SIZE = STAGES[HUMAN_STAGE].size, H_R = H_SIZE / 2, H_BODY = H_R * 0.8;   // 지름 = 5단계 내 몸 폭 · 부딪힘 반지름은 러닝데드처럼 그림보다 조금 작게
+const H_SIZE = STAGES[3].size, H_R = H_SIZE / 2, H_BODY = H_R * 0.8;   // w10: 지름 = 4단계 내 몸 폭 · 부딪힘 반지름은 러닝데드처럼 그림보다 조금 작게
 const H_COL = { w: 0xf2f2f2, y: 0xffcf33, o: 0xff8c1a, r: 0xc62828 };
 const RD_PANIC = 2.45 * 0.85 * 1.2 * 1.2 * 0.9 * 0.8 * 0.9 * 1.1, H_WALK = RD_PANIC / 2, H_WANDER = H_WALK / 3;   // 러닝데드 사람 걷기 · 서성이기 속도
 const H_PACE = { w: 1.15, y: 1.15 * 0.8, o: 1.15, r: 1 };   // 하양·노랑·주황 15% 빠르게 · 노랑(수비형)은 20% 느리게
@@ -374,6 +374,22 @@ function stepHumans(dt) {
     const p = humans[i], q = humans[j], dx = q.x - p.x, dz = q.z - p.z; if (Math.abs(dx) > 2 * H_BODY || Math.abs(dz) > 2 * H_BODY) continue;
     const d = Math.hypot(dx, dz); if (d >= 2 * H_BODY || d < 1e-6) continue;
     const k = (2 * H_BODY - d) / d / 2; p.x -= dx * k; p.z -= dz * k; q.x += dx * k; q.z += dz * k;
+  }
+  // w10: 나와 사람은 몸끼리 부딪힌다 (서로 알아보거나 반응하진 않는다). 사람이 보이는 1~6단계에서만.
+  //   서로 겹친 만큼 밀어내는데, 무거운 쪽(몸 넓이가 큰 쪽)이 덜 밀린다
+  const S = STAGES[stg];
+  if (HUMAN_STAGE >= stg - 1) {
+    const mr = me.size / 2, mm = me.size * me.size, hm = H_SIZE * H_SIZE;
+    for (const h of humans) {
+      const dx = h.x - me.x, dz = h.z - me.z, R = mr + H_BODY; if (Math.abs(dx) > R || Math.abs(dz) > R) continue;
+      let d = Math.hypot(dx, dz); if (d >= R) continue;
+      let ux = dx, uz = dz; if (d < 1e-6) { ux = 1; uz = 0; d = 1e-6; } else { ux /= d; uz /= d; }
+      const o = R - d, kMe = hm / (mm + hm);
+      me.x -= ux * o * kMe; me.z -= uz * o * kMe; h.x += ux * o * (1 - kMe); h.z += uz * o * (1 - kMe);
+    }
+    if (S.walls) pushOut(me, me.size / 2);
+    if (S.walls && !S.under) carHit(me, me.size / 2, true);
+    clampMap(me, me.size / 2);
   }
   for (const h of humans) { pushOut(h, H_BODY); carHit(h, H_BODY, true); clampMap(h, H_R); }
 }
