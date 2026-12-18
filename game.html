@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w18';
+const VER = 'w19';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -60,7 +60,7 @@ const STAGES = NAMES.map((nm, i) => {
   const t = i / 9, camSize = 0.2 * Math.pow(90, t), screenK = Math.pow(4, t);
   const dist = RD_DIST * camSize / screenK;                // 카메라 거리는 w4 그대로 (몸 폭 10cm → 9m 기준)
   const size = 0.4 / 3 * Math.pow(135, t);                 // w7: 내 몸 — 1단계 약 7cm(w6의 2배), 10단계는 그대로 9m, 사이는 같은 배율
-  return { nm, size, screenK, dist, speed: RD_SPEED * 0.5 * 0.7 * 0.75 * Math.pow(6.8 * 0.85 / (0.7 * 0.75), t), walls: size < 2.5, under: i < 2 };
+  return { nm, size, screenK, dist, speed: RD_SPEED * 0.5 * 0.7 * 0.75 * Math.pow(6.8 * 0.85 / (0.7 * 0.75), t), walls: true /* w19: 아무리 커져도 벽 · 건물 · 차에 막힌다 */, under: i < 2 };
 });
 let stg = 0;
 
@@ -296,7 +296,7 @@ function updateSight(ox, oz, R, blockByWalls) {
 //   보이는 건: 내 바로 아래 단계 · 내 단계 · 위 단계 전부 → 사람(5단계)은 내가 1~6단계일 때 보인다. 시야 밖 사람은 안 보인다 (러닝데드처럼)
 //   길거리 사람: 자리(활동 영역, 한 변 약 6칸)가 처음 자리에서 7~20칸 안을 4~12초마다 옮겨 다니고, 사람은 그 안을 천천히 서성인다 (무리는 같이 옮겨 간다)
 //   건물 안 사람: 문이 잠겨 있으니 그 건물 안만 서성인다. 수와 섞임은 러닝데드 챕터 표를 이 단락 넓이만큼 줄여서
-const HUMAN_STAGE = 4;                                // 0부터 센 단계 — 5단계 '사람'
+const HUMAN_STAGE = 99 /* w19: 지금은 모든 단계에서 사람이 보이고 상대한다 */;                                // 0부터 센 단계 — 5단계 '사람'
 const H_SIZE = STAGES[3].size, H_R = H_SIZE / 2, H_BODY = H_R * 0.8;   // w10: 지름 = 4단계 내 몸 폭 · 부딪힘 반지름은 러닝데드처럼 그림보다 조금 작게
 const H_COL = { w: 0xf2f2f2, y: 0xffcf33, o: 0xff8c1a, r: 0xc62828 };
 const RD_PANIC = 2.45 * 0.85 * 1.2 * 1.2 * 0.9 * 0.8 * 0.9 * 1.1, H_WALK = RD_PANIC / 2, H_WANDER = H_WALK / 3;   // 러닝데드 사람 걷기 · 서성이기 속도
@@ -575,10 +575,10 @@ const ME1 = STAGES[0].speed, C_SEE = 0.9 * sightR(STAGES[0].dist), ME_DMG = 15, 
 const CT = {
   rat:    { st: 1, size: STAGES[0].size, k: 3.2, hp: 100, dmg: 10, sp: [0.8, 1.2], fight: true, n: 70, inside: 0.4, road: true },
   frog:   { st: 1, size: 0.10, k: 2.2, hp: 30, sp: [0.64, 0.96], hop: true, n: 50, inside: 0 },
-  hopper: { st: 0, size: 0.06, k: 3.2, hp: 10, sp: [0.472, 0.708], hop: true, n: 45, inside: 0 },
-  roach:  { st: 0, size: 0.05, k: 2.9, hp: 10, sp: [0.485, 0.728], n: 130, inside: 0.45, road: true, skit: true },
-  beetle: { st: 0, size: 0.045, k: 2.4, hp: 15, sp: [0.36, 0.54], n: 30, inside: 0.1 },
-  ant:    { st: 0, size: 0.028, k: 3.5, hp: 5, sp: [0.307, 0.46], n: 60, inside: 0.1 },
+  hopper: { bug: true, st: 0, size: 0.06, k: 3.2, hp: 10, sp: [0.472, 0.708], hop: true, n: 45, inside: 0 },
+  roach:  { bug: true, st: 0, size: 0.05, k: 2.9, hp: 10, sp: [0.485, 0.728], n: 130, inside: 0.45, road: true, skit: true },
+  beetle: { bug: true, st: 0, size: 0.045, k: 2.4, hp: 15, sp: [0.36, 0.54], n: 30, inside: 0.1 },
+  ant:    { bug: true, st: 0, size: 0.028, k: 3.5, hp: 5, sp: [0.307, 0.46], n: 60, inside: 0.1 },
 };
 const cArt = {
   rat(g) { g.strokeStyle = '#d9a0a0'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(64, 90); g.bezierCurveTo(60, 108, 84, 108, 80, 126); g.stroke();
@@ -633,7 +633,7 @@ function cFlee(c) {                                   // 나한테서 멀어지�
   for (let k = 0; k < 12; k++) { const a = base + k * Math.PI / 6, dx = Math.cos(a), dz = Math.sin(a), room = castRay(c.x, c.z, dx, dz, 0.6, segs);
     const sc = (dx * ax + dz * az) / L + (room < 0.3 ? -2 : 0) + Math.random() * 0.05; if (sc > best) { best = sc; c.fx = dx; c.fz = dz; } }
 }
-const cShown = (c) => c.T.st >= stg;                  // 내 단계(1부터 세면 stg + 1)의 바로 아래까지
+const cShown = (c) => !c.T.bug || stg <= 2;   // w19: 벌레는 3단계까지만 (4단계부터 아예 안 보인다). 쥐 · 개구리는 지금은 늘 보인다                  // 내 단계(1부터 세면 stg + 1)의 바로 아래까지
 function hitCritter(c, dmg) {
   if (!c || c.gone || c.state === 'dead') return;
   c.hp -= dmg; c.hurtT = 0.2;
