@@ -37,7 +37,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w11';
+const VER = 'w12';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -288,7 +288,8 @@ function outSpot(placed) {                            // 바깥 빈자리 — �
   return best;
 }
 function addHuman(t, x, z, area, B) {
-  const h = { t, x, z, vx: 0, vz: 0, area, B, goal: null, back: false, goalT: 0, gk: 0, gkx: x, gkz: z, timer: Math.random() * 2 };
+  const h = { t, x, z, vx: 0, vz: 0, area, B, goal: null, back: false, goalT: 0, gk: 0, gkx: x, gkz: z, timer: Math.random() * 2,
+    state: 'normal', sk: 0.9 + Math.random() * 0.2 /* 알아보는 거리 사람마다 ±10% (러닝데드) */, tick: Math.random() * 0.1, notice: 0, flee: { x: 1, z: 0 }, seenX: 0, seenZ: 0, vis: false };
   humans.push(h); return h;
 }
 function roamArea(x, z) { return { x0: x - H_AREA / 2, z0: z - H_AREA / 2, x1: x + H_AREA / 2, z1: z + H_AREA / 2, roam: { ax: x, az: z, R: 7 + Math.random() * 13, next: 0, members: [] } }; }
@@ -355,11 +356,75 @@ function roam(h) {                                    // 길거리 — 가끔 �
     return;
   }
 }
+
+// ── w12: 패닉 — 러닝데드 그대로. 사람은 나를 보면 무조건 도망간다 (덤비는 사람 없음) ──
+//   알아보는 거리 = 지금 내 시야 반지름의 90% (사람마다 ±10%). 덩치가 커져 시야가 넓어지면 그만큼 멀리서 알아본다
+//   알아보면: 머리 위 빨간 ! (0.6초) + 패닉 — 미리 뛰어 보기로 고른 방향으로 전속력. 패닉 중엔 그 2배 거리까지 나를 계속 본다 (러닝데드: 인지거리 → 시야)
+//   볼 때마다 패닉 시간(2.35~3.92초)이 처음부터. 끝나면 2~3초 헐떡이며 멈췄다가 걸어서 자기 자리로 돌아간다
+//   벽 너머는 못 본다 (내가 건물 위로 넘어 다니는 7단계부터는 벽이 안 가린다)
+const H_PANIC = RD_PANIC, H_TICK = 0.1, H_NOTICE = 0.6, H_LOOK = 1.5, H_DIRS = 32;
+const H_PANIC_T = [2.352, 3.92], H_REST_T = [2, 3];
+const rnd = (a, b) => a + Math.random() * (b - a);
+function segsNear(x, z, r) {                          // 둘레 r 안에 걸칠 수 있는 벽 선분들 (맵 끝 포함)
+  const out = new Set();
+  const cx0 = Math.floor((x - r) / CELL), cx1 = Math.floor((x + r) / CELL), cz0 = Math.floor((z - r) / CELL), cz1 = Math.floor((z + r) / CELL);
+  for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) { const L = wallGrid.get(cx + ',' + cz); if (L) for (const i of L) out.add(i); }
+  return [...out];
+}
+function nearWallPt(h, range) {                       // 가장 가까운 벽의 가장 가까운 점 (range 안일 때만) — 도망칠 때 안 움직이는 적처럼 피한다
+  let best = range, hit = null;
+  for (const i of segsNear(h.x, h.z, range)) {
+    const ax = W[i], az = W[i + 1], dx = W[i + 2] - ax, dz = W[i + 3] - az, L2 = dx * dx + dz * dz || 1e-9;
+    const t = Math.max(0, Math.min(1, ((h.x - ax) * dx + (h.z - az) * dz) / L2)), px = ax + dx * t, pz = az + dz * t, d = Math.hypot(h.x - px, h.z - pz);
+    if (d <= best) { best = d; hit = { x: px, z: pz, sp: 0 }; }
+  }
+  return hit;
+}
+function fleeDir(h, spots, senseR) {                  // 러닝데드 '미리 뛰어 보기': 방향 32개마다 1.5초 뛰어 본다 치고 (벽에 막히면 거기서 멈춤), 적은 자기 속도로 똑바로 쫓아온다 치고, 가장 가까이 붙는 거리가 제일 넉넉한 방향
+  const wall = nearWallPt(h, senseR / 4); if (wall) spots = [...spots, wall];
+  const sp = Math.hypot(h.vx, h.vz), run0 = H_PANIC * H_PACE[h.t] * H_LOOK + H_BODY, segs = segsNear(h.x, h.z, run0 + 1);
+  let best = -Infinity, bx = 1, bz = 0;
+  for (let k = 0; k < H_DIRS; k++) {
+    const a = k / H_DIRS * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
+    const room = castRay(h.x, h.z, dx, dz, run0, segs) - H_BODY;
+    let worst = Infinity;
+    for (const z of spots) for (let s = 1; s <= 4; s++) {
+      const t = H_LOOK * s / 4, run = Math.max(0, Math.min(H_PANIC * H_PACE[h.t] * t, room));
+      const m = Math.hypot(z.x - h.x - dx * run, z.z - h.z - dz * run) - z.sp * t;
+      if (m < worst) worst = m;
+    }
+    if (sp > 0.1) worst += 0.1 * (dx * h.vx + dz * h.vz) / sp;   // 뛰던 방향에 아주 조금 더 — 왔다 갔다 방지
+    worst += Math.random() * 1e-3;
+    if (worst > best) { best = worst; bx = dx; bz = dz; }
+  }
+  return { x: bx, z: bz };
+}
+function enterPanic(h, spots, senseR) { h.state = 'panic'; h.panicLen = rnd(...H_PANIC_T); h.timer = h.panicLen; h.notice = H_NOTICE; h.flee = fleeDir(h, spots, senseR); h.goal = null; }
+function enterNormal(h) { h.state = 'normal'; const A = h.area, inA = h.x > A.x0 && h.x < A.x1 && h.z > A.z0 && h.z < A.z1; h.goal = inA ? null : pickGoal(h); h.back = !!h.goal; h.timer = 0; }
+function senseMe(h) {                                 // 0.1초마다 — 나를 보나
+  const S = STAGES[stg], D = 0.9 * sightR(camDist) * h.sk, reach = h.state === 'panic' ? D * 2 : D;
+  const d = Math.hypot(me.x - h.x, me.z - h.z);
+  const los = d <= Math.max(reach, sightR(camDist)) && (!S.walls || clearLine(h.x, h.z, me.x, me.z));
+  h.vis = los && d <= sightR(camDist) + H_R;          // 나에게도 보이는가 (머리 위 ! 표시용)
+  const seen = los && d <= reach, meSpot = { x: me.x, z: me.z, sp: S.speed };
+  if (seen) { h.seenX = me.x; h.seenZ = me.z; }
+  if (h.state === 'panic') {
+    if (seen) { h.timer = h.panicLen; h.flee = fleeDir(h, [meSpot], D); }   // 볼 때마다 패닉 시간 처음부터
+    else if (nearWallPt(h, D / 4)) h.flee = fleeDir(h, [{ x: h.seenX, z: h.seenZ, sp: S.speed }], D);   // 벽에 다가가면 마지막에 본 자리와 그 벽을 피해 다시 고른다
+  } else if (seen) enterPanic(h, [meSpot], D);
+}
 function stepHumans(dt) {
   clock += dt;
   for (const h of humans) {
     let wx = 0, wz = 0;
-    if (h.goal) {
+    if ((h.tick -= dt) <= 0) { h.tick += H_TICK; senseMe(h); }
+    if (h.state === 'panic') {
+      if (h.notice > 0) h.notice -= dt;
+      wx = h.flee.x * H_PANIC * H_PACE[h.t]; wz = h.flee.z * H_PANIC * H_PACE[h.t];
+      if ((h.timer -= dt) <= 0) { h.state = 'rest'; h.timer = rnd(...H_REST_T); }
+    } else if (h.state === 'rest') {
+      if ((h.timer -= dt) <= 0) enterNormal(h);       // 헐떡임 — 서 있다가 자기 자리로
+    } else if (h.goal) {
       const dx = h.goal.x - h.x, dz = h.goal.z - h.z, d = Math.hypot(dx, dz), sp = (h.back ? H_WALK : H_WANDER) * H_PACE[h.t];
       if (h.goalRef !== h.goal) { h.goalRef = h.goal; h.goalT = clock + d / sp * 2.5 + 2; h.gk = clock + 2.5; h.gkx = h.x; h.gkz = h.z; }
       if (clock >= h.gk) { if (Math.hypot(h.x - h.gkx, h.z - h.gkz) < 0.3) h.goalT = 0; h.gk = clock + 2.5; h.gkx = h.x; h.gkz = h.z; }   // 2.5초에 0.3칸도 못 갔다 = 막혔다
@@ -398,12 +463,24 @@ const hMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 32).rotateX(
   stencilWrite: true, stencilRef: 1, stencilFuncMask: 1, stencilWriteMask: 0, stencilFunc: THREE.EqualStencilFunc }), 400);
 hMesh.renderOrder = 905; hMesh.frustumCulled = false; scene.add(hMesh);
 const hMat4 = new THREE.Matrix4(), hCol = new THREE.Color();
+// 머리 위 빨간 ! — 러닝데드 그림 그대로 (놀란 순간 0.6초, 뜰 때 살짝 튀어나온다)
+const bangTex = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d');
+  g.font = '900 100px system-ui, -apple-system, "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 16; g.strokeStyle = '#1c1c1e'; g.fillStyle = '#ff3b2f';
+  g.strokeText('!', 128, 70); g.fillText('!', 128, 70); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const bangs = [], UPV = new THREE.Vector3(0, Math.cos(p), -Math.sin(p)), H_ICON = 0.55 * H_SIZE;   // 크기는 러닝데드 비율 × 사람 몸 (러닝데드 사람 지름 1칸)
+function bangFor(i) { if (!bangs[i]) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: bangTex, depthTest: false, depthWrite: false, transparent: true })); sp.renderOrder = 1200; sp.visible = false; scene.add(sp); bangs[i] = sp; } return bangs[i]; }
 function drawHumans() {
   const show = HUMAN_STAGE >= stg - 1;                // 내 바로 아래 단계까지만 보인다
-  hMesh.visible = show; if (!show) return;
+  hMesh.visible = show; if (!show) { for (const b of bangs) if (b) b.visible = false; return; }
   const n = Math.min(humans.length, 400);
   for (let i = 0; i < n; i++) { const h = humans[i]; hMat4.makeScale(H_SIZE, 1, H_SIZE).setPosition(h.x, 0.02, h.z); hMesh.setMatrixAt(i, hMat4); hMesh.setColorAt(i, hCol.setHex(H_COL[h.t])); }
   hMesh.count = n; hMesh.instanceMatrix.needsUpdate = true; if (hMesh.instanceColor) hMesh.instanceColor.needsUpdate = true;
+  for (let i = 0; i < n; i++) {
+    const h = humans[i], on = h.state === 'panic' && h.notice > 0 && h.vis;
+    if (!on) { if (bangs[i]) bangs[i].visible = false; continue; }
+    const b = bangFor(i), k = Math.min(1, (H_NOTICE - h.notice) / 0.12), sz = H_ICON * (0.6 + 0.4 * (1 - (1 - k) * (1 - k))) * 2;
+    b.visible = true; b.scale.set(sz * 2, sz, 1); b.position.set(h.x, 0.02, h.z).addScaledVector(UPV, H_SIZE + H_ICON * 1.1);
+  }
 }
 
 // ── 미니맵 — 러닝데드 챕터처럼: 동그란 창, 나는 늘 한가운데. 못 가 본 곳 = 새까맣게 · 가 본 곳 = 어둡게 · 지금 보이는 곳 = 밝게. 나 = 빨간 점
