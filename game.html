@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w16';
+const VER = 'w17';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -95,6 +95,11 @@ function rect(x0, z0, x1, z1, color) {               // 땅에 붙은 평평한 
 rect(ZX0, ZZ0, ZX1, ZZ1, 0x858585);                   // 보도
 for (const r of map.roads) rect(...r, 0x2b2b2b);      // 길
 const builds = map.B;
+// w17: 문은 전부 막는다 — 벽이 비어 있던 문 자리(열려 있던 문 5곳)에 벽 선분을 채운다
+for (const B of builds) for (const [cx, cz, w, ax] of B.doors || []) {
+  const X = ax === 'x', covered = builds.some((Q) => Q.walls.some(([x0, z0, x1, z1]) => X ? Math.abs(z0 - cz) < 0.05 && Math.abs(z1 - cz) < 0.05 && Math.min(x0, x1) <= cx + 0.05 && Math.max(x0, x1) >= cx - 0.05 : Math.abs(x0 - cx) < 0.05 && Math.abs(x1 - cx) < 0.05 && Math.min(z0, z1) <= cz + 0.05 && Math.max(z0, z1) >= cz - 0.05));
+  if (!covered) B.walls.push(X ? [cx - w / 2, cz, cx + w / 2, cz] : [cx, cz - w / 2, cx, cz + w / 2]);
+}
 // w16: 쥐구멍 — 건물마다 바깥벽에 1~2개 (방은 1개). 벽 선분을 그 자리만 끊어 둔다. 틈 0.56칸 − 벽 두께 = 0.31칸이라 2단계(몸 폭 0.23칸)까지만 지나간다
 const HOLE = 0.56, holes = [];
 {
@@ -568,12 +573,12 @@ function drawHumans() {
 //   전부 차 밑으로 드나든다 — 차 밑에 있으면 (나처럼) 반투명하게 비쳐 보인다. 쥐구멍도 드나든다
 const ME1 = STAGES[0].speed, C_SEE = 0.9 * sightR(STAGES[0].dist), ME_DMG = 15, EAT_T = 1.44;
 const CT = {
-  rat:    { st: 1, size: STAGES[0].size, k: 3.2, hp: 100, dmg: 10, sp: [0.85, 1.15], fight: true, n: 70, inside: 0.4, road: true },
-  frog:   { st: 1, size: 0.10, k: 2.2, hp: 30, sp: [0.8, 0.92], hop: true, n: 50, inside: 0 },
-  hopper: { st: 0, size: 0.06, k: 3.2, hp: 10, sp: [0.82, 0.95], hop: true, n: 90, inside: 0 },
-  roach:  { st: 0, size: 0.05, k: 2.9, hp: 10, sp: [0.85, 0.97], n: 260, inside: 0.45, road: true, skit: true },
-  beetle: { st: 0, size: 0.045, k: 2.4, hp: 15, sp: [0.6, 0.75], n: 60, inside: 0.1 },
-  ant:    { st: 0, size: 0.028, k: 3.5, hp: 5, sp: [0.5, 0.65], n: 120, inside: 0.1 },
+  rat:    { st: 1, size: STAGES[0].size, k: 3.2, hp: 100, dmg: 10, sp: [0.8, 1.2], fight: true, n: 70, inside: 0.4, road: true },
+  frog:   { st: 1, size: 0.10, k: 2.2, hp: 30, sp: [0.64, 0.96], hop: true, n: 50, inside: 0 },
+  hopper: { st: 0, size: 0.06, k: 3.2, hp: 10, sp: [0.472, 0.708], hop: true, n: 90, inside: 0 },
+  roach:  { st: 0, size: 0.05, k: 2.9, hp: 10, sp: [0.485, 0.728], n: 260, inside: 0.45, road: true, skit: true },
+  beetle: { st: 0, size: 0.045, k: 2.4, hp: 15, sp: [0.36, 0.54], n: 60, inside: 0.1 },
+  ant:    { st: 0, size: 0.028, k: 3.5, hp: 5, sp: [0.307, 0.46], n: 120, inside: 0.1 },
 };
 const cArt = {
   rat(g) { g.strokeStyle = '#d9a0a0'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(64, 90); g.bezierCurveTo(60, 108, 84, 108, 80, 126); g.stroke();
