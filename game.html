@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w21';
+const VER = 'w22';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -126,6 +126,35 @@ const HOLE = 0.56, holes = [];
   }
 }
 for (const B of builds) rect(B.x0, B.z0, B.x1, B.z1, 0xa7a294);   // 건물 바닥
+// w22: 바닥 무늬 — 움직이는 느낌(공간감)이 나게. 내 크기에 맞는 무늬만 보이고, 커지면 잔 무늬는 사라지고 더 큰 무늬로 서서히 바뀐다 (화면에서 늘 비슷한 크기)
+//   ① 1~2단계: 모래알 · 잔돌   ② 3~4단계: 자갈 · 잔금   ③ 5~6단계: 얼룩 · 금 · 보도 줄눈   ④ 7~8단계: 큰 얼룩   ⑤ 9~10단계: 아주 큰 얼룩
+const floorLayers = [];
+{
+  const R = (a, b) => a + Math.random() * (b - a), N = 512;
+  const make = (tile, at, draw) => {
+    const c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d');
+    const wrap = (x, y, r, f) => { for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) { if (x + ox + r < 0 || x + ox - r > N || y + oy + r < 0 || y + oy - r > N) continue; g.save(); g.translate(x + ox, y + oy); f(); g.restore(); } };
+    const dot = (r0, r1, a0, a1) => { const r = R(r0, r1), x = R(0, N), y = R(0, N), col = Math.random() < 0.5 ? '0,0,0' : '255,255,255', al = R(a0, a1); wrap(x, y, r, () => { g.fillStyle = `rgba(${col},${al})`; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill(); }); };
+    const stone = (r0, r1) => { const r = R(r0, r1), x = R(0, N), y = R(0, N), rot = R(0, 3), sq = R(0.6, 1), v = Math.floor(R(70, 150)); wrap(x, y, r * 1.3, () => { g.rotate(rot); g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(r * 0.15, r * 0.2, r, r * sq, 0, 0, 7); g.fill(); g.fillStyle = `rgba(${v},${v},${v - 6},0.9)`; g.beginPath(); g.ellipse(0, 0, r, r * sq, 0, 0, 7); g.fill(); g.fillStyle = 'rgba(255,255,255,0.22)'; g.beginPath(); g.ellipse(-r * 0.25, -r * 0.25, r * 0.45, r * sq * 0.35, 0, 0, 7); g.fill(); }); };
+    const blot = (r0, r1, al) => { const r = R(r0, r1), x = R(0, N), y = R(0, N), col = Math.random() < 0.7 ? '0,0,0' : '255,255,255', sq = R(0.6, 1), rot = R(0, 3); wrap(x, y, r, () => { g.rotate(rot); g.scale(1, sq); const gr = g.createRadialGradient(0, 0, r * 0.2, 0, 0, r); gr.addColorStop(0, `rgba(${col},${al})`); gr.addColorStop(1, `rgba(${col},0)`); g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill(); }); };
+    const crack = (len, w, al) => { let x = R(0, N), y = R(0, N), a = R(0, 6.28); const pts = [[0, 0]]; for (let i = 0; i < 7; i++) { a += R(-0.7, 0.7); pts.push([pts[i][0] + Math.cos(a) * len / 7, pts[i][1] + Math.sin(a) * len / 7]); } wrap(x, y, len, () => { g.strokeStyle = `rgba(0,0,0,${al})`; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(0, 0); for (const q of pts) g.lineTo(q[0], q[1]); g.stroke(); }); };
+    const grid = (n, al) => { g.strokeStyle = `rgba(0,0,0,${al})`; g.lineWidth = 2; for (let i = 0; i < n; i++) { const v = (i + 0.5) * N / n; g.beginPath(); g.moveTo(v, 0); g.lineTo(v, N); g.moveTo(0, v); g.lineTo(N, v); g.stroke(); } };
+    draw({ dot, stone, blot, crack, grid });
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set((ZX1 - ZX0) / tile, (ZZ1 - ZZ0) / tile); t.anisotropy = 4;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(ZX1 - ZX0, ZZ1 - ZZ0), new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+    m.rotation.x = -Math.PI / 2; m.position.set((ZX0 + ZX1) / 2, 0, (ZZ0 + ZZ1) / 2); m.renderOrder = ro++; scene.add(m); floorLayers.push({ m, at });
+  };
+  const times = (n, f) => { for (let i = 0; i < n; i++) f(); };
+  make(0.9, 1.5, (d) => { times(1400, () => d.dot(0.7, 2.2, 0.18, 0.5)); times(46, () => d.stone(4, 11)); times(3, () => d.crack(160, 1.5, 0.3)); });
+  make(2.8, 3.5, (d) => { times(500, () => d.dot(0.8, 2, 0.15, 0.4)); times(70, () => d.stone(3, 9)); times(7, () => d.crack(220, 2, 0.35)); times(6, () => d.blot(30, 60, 0.12)); });
+  make(8, 5.5, (d) => { d.grid(4, 0.16); times(14, () => d.blot(30, 85, 0.2)); times(6, () => d.crack(300, 2.5, 0.32)); times(160, () => d.dot(1, 2.5, 0.15, 0.35)); });
+  make(24, 7.5, (d) => { times(12, () => d.blot(50, 130, 0.2)); times(4, () => d.crack(380, 3, 0.25)); });
+  make(66, 9.5, (d) => { times(9, () => d.blot(70, 170, 0.2)); });
+}
+function drawFloor() {                                // 카메라 거리로 '지금 몇 단계쯤인가'를 재서 (단계 사이도 부드럽게) 가까운 무늬만 켠다
+  const sN = 1 + Math.log(camDist / STAGES[0].dist) / Math.log(STAGES[1].dist / STAGES[0].dist);
+  for (const L of floorLayers) { const o = Math.max(0, 1 - Math.abs(sN - L.at) / 1.6); L.m.material.opacity = o; L.m.visible = o > 0.01; }
+}
 // 벽 선분 [x0, z0, x1, z1] — 건물 벽 + 맵 끝
 const W = [];
 for (const B of builds) for (const w of B.walls) W.push(...w);
@@ -870,6 +899,7 @@ function frame(now) {
   camera.position.set(me.x, 0, me.z).addScaledVector(BACK, camDist);
   updateSight(me.x, me.z, sightR(camDist), S.walls);   // 건물 위로 넘어 다닐 만큼 커지면 벽이 시야를 안 가린다
   fog.scale.setScalar(camDist * 12);
+  drawFloor();
   stepHumans(dt); drawHumans();
   stepCritters(dt); drawCritters();
   exploreAround(me.x, me.z, sightR(camDist));
