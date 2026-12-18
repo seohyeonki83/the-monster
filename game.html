@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w20';
+const VER = 'w21';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -634,9 +634,11 @@ function cFlee(c) {                                   // 나한테서 멀어지�
   for (let k = 0; k < 12; k++) { const a = base + k * Math.PI / 6, dx = Math.cos(a), dz = Math.sin(a), room = castRay(c.x, c.z, dx, dz, 0.6, segs);
     const sc = (dx * ax + dz * az) / L + (room < 0.3 ? -2 : 0) + Math.random() * 0.05; if (sc > best) { best = sc; c.fx = dx; c.fz = dz; } }
 }
-const cShown = (c) => !c.T.bug || stg <= 2;   // w19: 벌레는 3단계까지만 (4단계부터 아예 안 보인다). 쥐 · 개구리는 지금은 늘 보인다                  // 내 단계(1부터 세면 stg + 1)의 바로 아래까지
+const cShown = (c) => !c.T.bug || stg <= 3;   // w21: 벌레는 4단계까지 (5단계부터 아예 안 보인다)
+const cowed = () => stg >= 2;                          // w21: 내가 3단계부터 쥐는 덤비지 않고 도망가고, 한 입에 삼켜진다   // w19: 벌레는 3단계까지만 (4단계부터 아예 안 보인다). 쥐 · 개구리는 지금은 늘 보인다                  // 내 단계(1부터 세면 stg + 1)의 바로 아래까지
 function hitCritter(c, dmg) {
   if (!c || c.gone || c.state === 'dead') return;
+  if (c.T.fight && cowed()) { c.gone = true; me.gulp = 0.2; return; }
   c.hp -= dmg; c.hurtT = 0.2;
   if (c.hp <= 0) { if (c.T.fight) { c.state = 'dead'; c.vx = c.vz = 0; c.eat = 0; c.lungeT = -1; } else { c.gone = true; me.gulp = 0.2; } return; }
   if (c.T.fight) { if (c.hp < c.T.hp * 0.2) { c.state = 'flee'; c.timer = 3; cFlee(c); } else if (c.state !== 'fight') { c.state = 'fight'; c.locked = false; } }
@@ -652,9 +654,10 @@ function stepCritters(dt) {
     if ((c.tick -= dt) <= 0) { c.tick += 0.1;
       const sees = live && d <= C_SEE * c.sk + me.size / 2 && nearClear(c.x, c.z, me.x, me.z);
       if (T.fight) {
-        if (sees && c.hp < T.hp * 0.2) { c.state = 'flee'; c.timer = 3; cFlee(c); }
+        if (sees && (c.hp < T.hp * 0.2 || cowed())) { c.state = 'flee'; c.timer = 3; cFlee(c); }
         else if (sees) { if (c.state !== 'fight') { c.state = 'fight'; c.locked = false; c.atkT = Math.max(c.atkT, H_REACT); } }
         else if (c.state === 'fight') c.state = 'idle';
+        if (c.state === 'fight' && cowed()) c.state = 'idle';
       } else if (sees) { c.state = 'flee'; c.timer = 2.5; cFlee(c); }
     }
     let wx = 0, wz = 0;
