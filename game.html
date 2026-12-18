@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w17';
+const VER = 'w18';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -575,10 +575,10 @@ const ME1 = STAGES[0].speed, C_SEE = 0.9 * sightR(STAGES[0].dist), ME_DMG = 15, 
 const CT = {
   rat:    { st: 1, size: STAGES[0].size, k: 3.2, hp: 100, dmg: 10, sp: [0.8, 1.2], fight: true, n: 70, inside: 0.4, road: true },
   frog:   { st: 1, size: 0.10, k: 2.2, hp: 30, sp: [0.64, 0.96], hop: true, n: 50, inside: 0 },
-  hopper: { st: 0, size: 0.06, k: 3.2, hp: 10, sp: [0.472, 0.708], hop: true, n: 90, inside: 0 },
-  roach:  { st: 0, size: 0.05, k: 2.9, hp: 10, sp: [0.485, 0.728], n: 260, inside: 0.45, road: true, skit: true },
-  beetle: { st: 0, size: 0.045, k: 2.4, hp: 15, sp: [0.36, 0.54], n: 60, inside: 0.1 },
-  ant:    { st: 0, size: 0.028, k: 3.5, hp: 5, sp: [0.307, 0.46], n: 120, inside: 0.1 },
+  hopper: { st: 0, size: 0.06, k: 3.2, hp: 10, sp: [0.472, 0.708], hop: true, n: 45, inside: 0 },
+  roach:  { st: 0, size: 0.05, k: 2.9, hp: 10, sp: [0.485, 0.728], n: 130, inside: 0.45, road: true, skit: true },
+  beetle: { st: 0, size: 0.045, k: 2.4, hp: 15, sp: [0.36, 0.54], n: 30, inside: 0.1 },
+  ant:    { st: 0, size: 0.028, k: 3.5, hp: 5, sp: [0.307, 0.46], n: 60, inside: 0.1 },
 };
 const cArt = {
   rat(g) { g.strokeStyle = '#d9a0a0'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(64, 90); g.bezierCurveTo(60, 108, 84, 108, 80, 126); g.stroke();
