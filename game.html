@@ -37,7 +37,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w13';
+const VER = 'w14';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -359,7 +359,7 @@ function roam(h) {                                    // 길거리 — 가끔 �
 
 // ── w12: 패닉 — 러닝데드 그대로. 사람은 나를 보면 무조건 도망간다 (덤비는 사람 없음) ──
 //   알아보는 거리 = 지금 내 시야 반지름의 90% (사람마다 ±10%). 덩치가 커져 시야가 넓어지면 그만큼 멀리서 알아본다
-//   알아보면: 머리 위 빨간 ! (0.6초) + 패닉 — 미리 뛰어 보기로 고른 방향으로 전속력. 패닉 중엔 그 2배 거리까지 나를 계속 본다 (러닝데드: 인지거리 → 시야)
+//   알아보면: 바깥 원이면 흰 ? (경계) → 경계 시간 뒤 빨간 ! + 패닉, 안쪽 원(절반)이면 바로 ! + 패닉 — 미리 뛰어 보기로 고른 방향으로 전속력. 패닉 중엔 바깥 원까지 나를 계속 본다 (w14)
 //   볼 때마다 패닉 시간(2.35~3.92초)이 처음부터. 끝나면 2~3초 헐떡이며 멈췄다가 걸어서 자기 자리로 돌아간다
 //   벽 너머는 못 본다 (내가 건물 위로 넘어 다니는 7단계부터는 벽이 안 가린다)
 const H_PANIC = RD_PANIC, H_TICK = 0.1, H_NOTICE = 0.6, H_LOOK = 1.5, H_DIRS = 32;
@@ -401,19 +401,28 @@ function fleeDir(h, spots, senseR) {                  // 러닝데드 '미리 �
 }
 function enterPanic(h, spots, senseR) { h.state = 'panic'; h.panicLen = rnd(...H_PANIC_T); h.timer = h.panicLen; h.notice = H_NOTICE; h.flee = fleeDir(h, spots, senseR); h.goal = null; }
 function enterNormal(h) { h.state = 'normal'; const A = h.area, inA = h.x > A.x0 && h.x < A.x1 && h.z > A.z0 && h.z < A.z1; h.goal = inA ? null : pickGoal(h); h.back = !!h.goal; h.timer = 0; }
-function senseMe(h) {                                 // 0.1초마다 — 나를 보나
-  const S = STAGES[stg], D = 0.9 * sightR(camDist) * h.sk, reach = h.state === 'panic' ? D * 2 : D;
+function senseMe(h) {                                 // 0.1초마다 — 나를 보나 (러닝데드 sense 그대로)
+  //   w14: 바깥 원 = 알아보는 거리 D (내 시야 반지름의 90%) = 러닝데드의 '시야' → 들어오면 ? (경계: 멈춰 서서 본다)
+  //        안쪽 원 = D의 절반 = 러닝데드의 '인지거리' (시야의 절반) → 들어오면 경계 없이 바로 ! 패닉
+  //        경계가 경계 시간만큼 이어지면 ! 패닉. 경계 중에 내가 바깥 원 밖으로 나가거나 숨으면 다시 평소로. 패닉 중엔 바깥 원까지 계속 본다
+  const S = STAGES[stg], D = 0.9 * sightR(camDist) * h.sk, inner = D / 2, reach = h.state === 'panic' ? D : inner;
   const d = Math.hypot(me.x - h.x, me.z - h.z);
   const hid = meHidden;                               // w13: 사물(지금은 차) 밑에 숨어 있으면 아무도 나를 못 본다
-  const los = !hid && d <= Math.max(reach, sightR(camDist)) && (!S.walls || clearLine(h.x, h.z, me.x, me.z));
-  h.vis = (hid || los) && d <= sightR(camDist) + H_R && (hid ? !S.walls || clearLine(h.x, h.z, me.x, me.z) : true);          // 나에게도 보이는가 (머리 위 ! 표시용)
-  const seen = los && d <= reach, meSpot = { x: me.x, z: me.z, sp: S.speed };
-  if (seen) { h.seenX = me.x; h.seenZ = me.z; }
+  const lineOk = !S.walls || clearLine(h.x, h.z, me.x, me.z);
+  const inSight = !hid && d <= D && lineOk;           // 바깥 원 안에서 보인다
+  h.vis = d <= sightR(camDist) + H_R && lineOk;       // 나에게도 보이는가 (머리 위 표시용)
+  const seen = inSight && d <= reach, meSpot = { x: me.x, z: me.z, sp: S.speed };
+  if (inSight) { h.seenX = me.x; h.seenZ = me.z; }
   if (h.state === 'panic') {
     if (seen) { h.timer = h.panicLen; h.flee = fleeDir(h, [meSpot], D); }   // 볼 때마다 패닉 시간 처음부터
-    else if (nearWallPt(h, D / 4)) h.flee = fleeDir(h, [{ x: h.seenX, z: h.seenZ, sp: S.speed }], D);   // 벽에 다가가면 마지막에 본 자리와 그 벽을 피해 다시 고른다
-  } else if (seen) enterPanic(h, [meSpot], D);
+    else if (nearWallPt(h, inner / 4)) h.flee = fleeDir(h, [{ x: h.seenX, z: h.seenZ, sp: S.speed }], D);   // 벽에 다가가면 마지막에 본 자리와 그 벽을 피해 다시 고른다
+  } else if (seen) enterPanic(h, [meSpot], D);         // 안쪽 원 — 바로 패닉
+  else if (inSight) { if (h.state !== 'alert') enterAlert(h); }   // 바깥 원 — 경계
+  else if (h.state === 'alert') enterNormal(h);        // 경계 중에 놓쳤다
 }
+// 경계 시간 — 러닝데드 기본 1.4~2.1초 × 하양·노랑 60% (0.84~1.26초) · 주황·빨강 3분의 1 (0.47~0.7초)
+const H_ALERT_T = [1.4, 2.1], H_ALERT_K = { w: 0.6, y: 0.6, o: 1 / 3, r: 1 / 3 };
+function enterAlert(h) { h.state = 'alert'; h.timer = rnd(...H_ALERT_T) * H_ALERT_K[h.t]; h.goal = null; h.qT = 0; }
 let meHidden = false;
 function stepHumans(dt) {
   clock += dt;
@@ -421,7 +430,10 @@ function stepHumans(dt) {
   for (const h of humans) {
     let wx = 0, wz = 0;
     if ((h.tick -= dt) <= 0) { h.tick += H_TICK; senseMe(h); }
-    if (h.state === 'panic') {
+    if (h.state === 'alert') {                         // 경계 — 멈춰 서서 나를 본다. 시간이 다 되면 패닉
+      h.qT += dt;
+      if ((h.timer -= dt) <= 0) enterPanic(h, [{ x: h.seenX, z: h.seenZ, sp: STAGES[stg].speed }], 0.9 * sightR(camDist) * h.sk);
+    } else if (h.state === 'panic') {
       if (h.notice > 0) h.notice -= dt;
       wx = h.flee.x * H_PANIC * H_PACE[h.t]; wz = h.flee.z * H_PANIC * H_PACE[h.t];
       if ((h.timer -= dt) <= 0) { h.state = 'rest'; h.timer = rnd(...H_REST_T); }
@@ -467,11 +479,12 @@ const hMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 32).rotateX(
 hMesh.renderOrder = 905; hMesh.frustumCulled = false; scene.add(hMesh);
 const hMat4 = new THREE.Matrix4(), hCol = new THREE.Color();
 // 머리 위 빨간 ! — 러닝데드 그림 그대로 (놀란 순간 0.6초, 뜰 때 살짝 튀어나온다)
-const bangTex = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d');
-  g.font = '900 100px system-ui, -apple-system, "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 16; g.strokeStyle = '#1c1c1e'; g.fillStyle = '#ff3b2f';
-  g.strokeText('!', 128, 70); g.fillText('!', 128, 70); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const iconTex = (ch, fill) => { const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d');
+  g.font = '900 100px system-ui, -apple-system, "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 16; g.strokeStyle = '#1c1c1e'; g.fillStyle = fill;
+  g.strokeText(ch, 128, 70); g.fillText(ch, 128, 70); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+const ICONS = { '!': iconTex('!', '#ff3b2f'), '?': iconTex('?', '#ffffff') };   // 러닝데드: 경계 = 흰 ? · 놀람 = 빨간 !
 const bangs = [], UPV = new THREE.Vector3(0, Math.cos(p), -Math.sin(p)), H_ICON = 0.55 * H_SIZE;   // 크기는 러닝데드 비율 × 사람 몸 (러닝데드 사람 지름 1칸)
-function bangFor(i) { if (!bangs[i]) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: bangTex, depthTest: false, depthWrite: false, transparent: true })); sp.renderOrder = 1200; sp.visible = false; scene.add(sp); bangs[i] = sp; } return bangs[i]; }
+function bangFor(i) { if (!bangs[i]) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: ICONS['!'], depthTest: false, depthWrite: false, transparent: true })); sp.renderOrder = 1200; sp.visible = false; scene.add(sp); bangs[i] = sp; } return bangs[i]; }
 function drawHumans() {
   const show = HUMAN_STAGE >= stg - 1;                // 내 바로 아래 단계까지만 보인다
   hMesh.visible = show; if (!show) { for (const b of bangs) if (b) b.visible = false; return; }
@@ -479,9 +492,10 @@ function drawHumans() {
   for (let i = 0; i < n; i++) { const h = humans[i]; hMat4.makeScale(H_SIZE, 1, H_SIZE).setPosition(h.x, 0.02, h.z); hMesh.setMatrixAt(i, hMat4); hMesh.setColorAt(i, hCol.setHex(H_COL[h.t])); }
   hMesh.count = n; hMesh.instanceMatrix.needsUpdate = true; if (hMesh.instanceColor) hMesh.instanceColor.needsUpdate = true;
   for (let i = 0; i < n; i++) {
-    const h = humans[i], on = h.state === 'panic' && h.notice > 0 && h.vis;
-    if (!on) { if (bangs[i]) bangs[i].visible = false; continue; }
-    const b = bangFor(i), k = Math.min(1, (H_NOTICE - h.notice) / 0.12), sz = H_ICON * (0.6 + 0.4 * (1 - (1 - k) * (1 - k))) * 2;
+    const h = humans[i], kind = h.state === 'alert' ? '?' : h.state === 'panic' && h.notice > 0 ? '!' : '';
+    if (!kind || !h.vis) { if (bangs[i]) bangs[i].visible = false; continue; }
+    const b = bangFor(i), t = kind === '?' ? h.qT : H_NOTICE - h.notice, k = Math.min(1, t / 0.12), sz = H_ICON * (0.6 + 0.4 * (1 - (1 - k) * (1 - k))) * 2;
+    if (b.material.map !== ICONS[kind]) { b.material.map = ICONS[kind]; b.material.needsUpdate = true; }
     b.visible = true; b.scale.set(sz * 2, sz, 1); b.position.set(h.x, 0.02, h.z).addScaledVector(UPV, H_SIZE + H_ICON * 1.1);
   }
 }
