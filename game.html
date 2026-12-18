@@ -37,7 +37,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w12';
+const VER = 'w13';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -404,8 +404,9 @@ function enterNormal(h) { h.state = 'normal'; const A = h.area, inA = h.x > A.x0
 function senseMe(h) {                                 // 0.1초마다 — 나를 보나
   const S = STAGES[stg], D = 0.9 * sightR(camDist) * h.sk, reach = h.state === 'panic' ? D * 2 : D;
   const d = Math.hypot(me.x - h.x, me.z - h.z);
-  const los = d <= Math.max(reach, sightR(camDist)) && (!S.walls || clearLine(h.x, h.z, me.x, me.z));
-  h.vis = los && d <= sightR(camDist) + H_R;          // 나에게도 보이는가 (머리 위 ! 표시용)
+  const hid = meHidden;                               // w13: 사물(지금은 차) 밑에 숨어 있으면 아무도 나를 못 본다
+  const los = !hid && d <= Math.max(reach, sightR(camDist)) && (!S.walls || clearLine(h.x, h.z, me.x, me.z));
+  h.vis = (hid || los) && d <= sightR(camDist) + H_R && (hid ? !S.walls || clearLine(h.x, h.z, me.x, me.z) : true);          // 나에게도 보이는가 (머리 위 ! 표시용)
   const seen = los && d <= reach, meSpot = { x: me.x, z: me.z, sp: S.speed };
   if (seen) { h.seenX = me.x; h.seenZ = me.z; }
   if (h.state === 'panic') {
@@ -413,8 +414,10 @@ function senseMe(h) {                                 // 0.1초마다 — 나를
     else if (nearWallPt(h, D / 4)) h.flee = fleeDir(h, [{ x: h.seenX, z: h.seenZ, sp: S.speed }], D);   // 벽에 다가가면 마지막에 본 자리와 그 벽을 피해 다시 고른다
   } else if (seen) enterPanic(h, [meSpot], D);
 }
+let meHidden = false;
 function stepHumans(dt) {
   clock += dt;
+  meHidden = STAGES[stg].under && carHit({ x: me.x, z: me.z }, 1e-3, false);   // 내 몸 가운데가 차 밑에 들어가면 숨은 것
   for (const h of humans) {
     let wx = 0, wz = 0;
     if ((h.tick -= dt) <= 0) { h.tick += H_TICK; senseMe(h); }
@@ -619,7 +622,7 @@ function frame(now) {
   renderer.render(scene, camera);
 }
 $('load').remove();
-window.__w = { me, STAGES, setStage, sightR, cars, humans, doors, carHit, ghostG, get mmBig() { return mmBig; }, get camDist() { return camDist; }, map, get stg() { return stg; } };
+window.__w = { get meHidden() { return meHidden; }, me, STAGES, setStage, sightR, cars, humans, doors, carHit, ghostG, get mmBig() { return mmBig; }, get camDist() { return camDist; }, map, get stg() { return stg; } };
 requestAnimationFrame(frame);
 </script>
 </body>
