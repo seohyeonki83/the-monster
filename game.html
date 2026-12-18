@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w15';
+const VER = 'w16';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -95,6 +95,31 @@ function rect(x0, z0, x1, z1, color) {               // 땅에 붙은 평평한 
 rect(ZX0, ZZ0, ZX1, ZZ1, 0x858585);                   // 보도
 for (const r of map.roads) rect(...r, 0x2b2b2b);      // 길
 const builds = map.B;
+// w16: 쥐구멍 — 건물마다 바깥벽에 1~2개 (방은 1개). 벽 선분을 그 자리만 끊어 둔다. 틈 0.56칸 − 벽 두께 = 0.31칸이라 2단계(몸 폭 0.23칸)까지만 지나간다
+const HOLE = 0.56, holes = [];
+{
+  const cut = (px, pz) => { for (const B of builds) { const out = []; for (const w of B.walls) { const [ax, az, bx, bz] = w, dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz); if (L < 1e-6) { out.push(w); continue; }
+    const t = ((px - ax) * dx + (pz - az) * dz) / L, qx = ax + dx / L * t, qz = az + dz / L * t;
+    if (Math.hypot(px - qx, pz - qz) > 0.02 || t < -HOLE / 2 || t > L + HOLE / 2) { out.push(w); continue; }   // 겹쳐 있는 다른 벽(방 벽 등)도 같이 끊는다
+    const t0 = t - HOLE / 2, t1 = t + HOLE / 2;
+    if (t0 > 0.01) out.push([ax, az, ax + dx / L * t0, az + dz / L * t0]); if (t1 < L - 0.01) out.push([ax + dx / L * t1, az + dz / L * t1, bx, bz]); } B.walls = out; } };
+  const allDoors = builds.flatMap((B) => B.doors || []);
+  for (const B of builds) {
+    const want = B.type === 'room' ? 1 : 1 + (Math.random() < 0.5 ? 1 : 0);
+    for (let k = 0, tries = 0; k < want && tries < 80; tries++) {
+      const edge = B.walls.filter(([ax, az, bx, bz]) => Math.hypot(bx - ax, bz - az) >= 2.4 && (B.type === 'room' || (Math.abs(ax - bx) < 0.01 && (Math.abs(ax - B.x0) < 0.05 || Math.abs(ax - B.x1) < 0.05)) || (Math.abs(az - bz) < 0.01 && (Math.abs(az - B.z0) < 0.05 || Math.abs(az - B.z1) < 0.05))));
+      if (!edge.length) break;
+      const [ax, az, bx, bz] = edge[Math.floor(Math.random() * edge.length)], L = Math.hypot(bx - ax, bz - az), t = 0.9 + Math.random() * (L - 1.8), x = ax + (bx - ax) / L * t, z = az + (bz - az) / L * t;
+      if (allDoors.some(([cx, cz, w]) => Math.hypot(cx - x, cz - z) < w / 2 + 0.7) || holes.some((h) => Math.hypot(h.x - x, h.z - z) < 2.5)) continue;
+      if (x < ZX0 + 1 || x > ZX1 - 1 || z < ZZ0 + 1 || z > ZZ1 - 1) continue;
+      { const hx = Math.abs(az - bz) < 0.01, col = (w) => { const dx = w[2] - w[0], dz = w[3] - w[1], L = Math.hypot(dx, dz) || 1; return Math.abs((x - w[0]) * dz - (z - w[1]) * dx) / L < 0.02; };   // 구멍 앞뒤로 다른 벽이 바짝 있으면 (막힌 구멍) 다른 자리
+        const dist = (qx, qz, w) => { const dx = w[2] - w[0], dz = w[3] - w[1], L2 = dx * dx + dz * dz || 1e-9, t = Math.max(0, Math.min(1, ((qx - w[0]) * dx + (qz - w[1]) * dz) / L2)); return Math.hypot(qx - w[0] - dx * t, qz - w[1] - dz * t); };
+        let bad = false; for (const Q of builds) for (const w of Q.walls) { if (col(w)) continue; for (let k = -3; k <= 3; k++) if (dist(x + (hx ? 0 : k * 0.2), z + (hx ? k * 0.2 : 0), w) < 0.32) bad = true; }
+        if (bad) continue; }
+      cut(x, z); holes.push({ x, z, alongX: Math.abs(az - bz) < 0.01, B }); k++;
+    }
+  }
+}
 for (const B of builds) rect(B.x0, B.z0, B.x1, B.z1, 0xa7a294);   // 건물 바닥
 // 벽 선분 [x0, z0, x1, z1] — 건물 벽 + 맵 끝
 const W = [];
@@ -112,6 +137,7 @@ W.push(ZX0, ZZ0, ZX1, ZZ0, ZX1, ZZ0, ZX1, ZZ1, ZX1, ZZ1, ZX0, ZZ1, ZX0, ZZ1, ZX0
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x111111, side: THREE.DoubleSide, depthTest: false, depthWrite: false })); m.renderOrder = ro++; m.frustumCulled = false; scene.add(m);
 }
+for (const h of holes) { const a = (HOLE - WALL) / 2, b = WALL / 2; rect(h.x - (h.alongX ? a : b), h.z - (h.alongX ? b : a), h.x + (h.alongX ? a : b), h.z + (h.alongX ? b : a), 0x4a3b2c); }   // 쥐구멍 바닥 (어두운 흙빛)
 // 문 — 러닝데드처럼 처음엔 전부 잠긴 문: 문 자리를 막는 검은 덩어리 (벽 두께의 2.2배). 정문 + 쪽문.
 //   지금은 부술 수 없다 — 나중에 부수면 그 자리 벽 선분(seg)을 빼서 드나드는 문이 된다
 const doors = [];
@@ -535,6 +561,160 @@ function drawHumans() {
   }
 }
 
+// ── w16: 작은 것들 — 쥐 · 개구리 (1단계 세상) · 바퀴벌레 · 메뚜기 · 딱정벌레 · 개미 (0단계 세상) ──
+//   보이는 것 · 상대할 수 있는 것: 내 단계 − 1 까지 → 0단계 것들은 내가 1단계일 때만, 1단계 것들은 내가 2단계일 때까지
+//   쥐: 나와 동등 — 나를 보면 덤빈다 (공격력 10 · 체력 100 · 속도 = 내 1단계 속도 ±15%, 마리마다 다름). 체력이 20% 밑이면 도망. 죽으면 시체가 남는다
+//   나머지: 나를 보면 도망 (나보다 조금 느리다). 개구리 · 메뚜기는 폴짝폴짝. 맞아 죽으면 그 자리에서 삼켜져 사라진다
+//   전부 차 밑으로 드나든다 — 차 밑에 있으면 (나처럼) 반투명하게 비쳐 보인다. 쥐구멍도 드나든다
+const ME1 = STAGES[0].speed, C_SEE = 0.9 * sightR(STAGES[0].dist), ME_DMG = 15, EAT_T = 1.44;
+const CT = {
+  rat:    { st: 1, size: STAGES[0].size, k: 3.2, hp: 100, dmg: 10, sp: [0.85, 1.15], fight: true, n: 70, inside: 0.4, road: true },
+  frog:   { st: 1, size: 0.10, k: 2.2, hp: 30, sp: [0.8, 0.92], hop: true, n: 50, inside: 0 },
+  hopper: { st: 0, size: 0.06, k: 3.2, hp: 10, sp: [0.82, 0.95], hop: true, n: 90, inside: 0 },
+  roach:  { st: 0, size: 0.05, k: 2.9, hp: 10, sp: [0.85, 0.97], n: 260, inside: 0.45, road: true, skit: true },
+  beetle: { st: 0, size: 0.045, k: 2.4, hp: 15, sp: [0.6, 0.75], n: 60, inside: 0.1 },
+  ant:    { st: 0, size: 0.028, k: 3.5, hp: 5, sp: [0.5, 0.65], n: 120, inside: 0.1 },
+};
+const cArt = {
+  rat(g) { g.strokeStyle = '#d9a0a0'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(64, 90); g.bezierCurveTo(60, 108, 84, 108, 80, 126); g.stroke();
+    g.fillStyle = '#e3b1b1'; for (const x of [49, 79]) { g.beginPath(); g.arc(x, 36, 8, 0, 7); g.fill(); }
+    g.fillStyle = '#8b8078'; g.beginPath(); g.ellipse(64, 64, 20, 30, 0, 0, 7); g.fill(); g.beginPath(); g.moveTo(51, 40); g.quadraticCurveTo(64, -2, 77, 40); g.fill();
+    g.fillStyle = '#111'; for (const x of [57, 71]) { g.beginPath(); g.arc(x, 28, 2.6, 0, 7); g.fill(); } g.fillStyle = '#e58f8f'; g.beginPath(); g.arc(64, 14, 3, 0, 7); g.fill(); },
+  frog(g) { g.fillStyle = '#3f8f3a'; for (const [x, y, a] of [[30, 46, -0.6], [98, 46, 0.6], [26, 96, 0.5], [102, 96, -0.5]]) { g.beginPath(); g.ellipse(x, y, 9, 20, a, 0, 7); g.fill(); }
+    g.fillStyle = '#58b24c'; g.beginPath(); g.ellipse(64, 70, 28, 32, 0, 0, 7); g.fill();
+    for (const x of [48, 80]) { g.fillStyle = '#6fca5f'; g.beginPath(); g.arc(x, 42, 10, 0, 7); g.fill(); g.fillStyle = '#111'; g.beginPath(); g.arc(x, 40, 4.5, 0, 7); g.fill(); } },
+  hopper(g) { g.strokeStyle = '#4d8a2c'; g.lineWidth = 6; g.lineCap = 'round'; for (const k of [-1, 1]) { g.beginPath(); g.moveTo(64 + k * 8, 70); g.lineTo(64 + k * 34, 50); g.lineTo(64 + k * 26, 112); g.stroke(); }
+    g.lineWidth = 2.5; for (const k of [-1, 1]) { g.beginPath(); g.moveTo(64 + k * 4, 22); g.lineTo(64 + k * 16, 4); g.stroke(); }
+    g.fillStyle = '#7cc142'; g.beginPath(); g.ellipse(64, 66, 11, 40, 0, 0, 7); g.fill(); g.fillStyle = '#111'; for (const x of [58, 70]) { g.beginPath(); g.arc(x, 32, 2.5, 0, 7); g.fill(); } },
+  roach(g) { g.strokeStyle = '#3b2412'; g.lineWidth = 4; g.lineCap = 'round'; for (const y of [50, 70, 90]) for (const k of [-1, 1]) { g.beginPath(); g.moveTo(64 + k * 16, y); g.lineTo(64 + k * 40, y + (y - 64) * 0.6); g.stroke(); }
+    g.lineWidth = 2; for (const k of [-1, 1]) { g.beginPath(); g.moveTo(64 + k * 5, 24); g.quadraticCurveTo(64 + k * 22, 10, 64 + k * 30, 2); g.stroke(); }
+    g.fillStyle = '#6b3d1c'; g.beginPath(); g.ellipse(64, 70, 22, 38, 0, 0, 7); g.fill(); g.fillStyle = '#4a2a12'; g.beginPath(); g.ellipse(64, 32, 13, 10, 0, 0, 7); g.fill();
+    g.strokeStyle = '#4a2a12'; g.lineWidth = 2; g.beginPath(); g.moveTo(64, 42); g.lineTo(64, 106); g.stroke(); },
+  beetle(g) { g.strokeStyle = '#111'; g.lineWidth = 4; g.lineCap = 'round'; for (const y of [50, 72, 92]) for (const k of [-1, 1]) { g.beginPath(); g.moveTo(64 + k * 20, y); g.lineTo(64 + k * 44, y + (y - 70) * 0.5); g.stroke(); }
+    g.fillStyle = '#1d2b4f'; g.beginPath(); g.ellipse(64, 72, 27, 34, 0, 0, 7); g.fill(); g.fillStyle = '#10182e'; g.beginPath(); g.ellipse(64, 34, 15, 11, 0, 0, 7); g.fill();
+    g.strokeStyle = '#3d59a0'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(64, 42); g.lineTo(64, 104); g.stroke(); },
+  ant(g) { g.strokeStyle = '#1a1a1a'; g.lineWidth = 3.5; g.lineCap = 'round'; for (const y of [52, 64, 76]) for (const k of [-1, 1]) { g.beginPath(); g.moveTo(64 + k * 6, 64); g.lineTo(64 + k * 34, y + (y - 64) * 1.4); g.stroke(); }
+    g.fillStyle = '#1a1a1a'; for (const [y, rx, ry] of [[30, 12, 11], [62, 9, 12], [98, 16, 20]]) { g.beginPath(); g.ellipse(64, y, rx, ry, 0, 0, 7); g.fill(); } },
+};
+const critters = [], cGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), C_MAX = 400;
+for (const k in CT) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128; cArt[k](cv.getContext('2d')); const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.InstancedMesh(cGeo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }), C_MAX); m.renderOrder = CAR_RO - 6; m.frustumCulled = false; m.count = 0; scene.add(m);
+  const gm = new THREE.InstancedMesh(cGeo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.55, depthTest: false, depthWrite: false, stencilWrite: true, stencilRef: 2, stencilFuncMask: 2, stencilWriteMask: 0, stencilFunc: THREE.EqualStencilFunc }), C_MAX); gm.renderOrder = 1090; gm.frustumCulled = false; gm.count = 0; scene.add(gm);
+  CT[k].mesh = m; CT[k].ghost = gm; CT[k].key = k;
+}
+function populateCritters() {
+  critters.length = 0;
+  const big = builds.filter((B) => B.type !== 'room');
+  for (const k in CT) { const T = CT[k];
+    for (let i = 0; i < T.n; i++) {
+      let x = 0, z = 0;
+      for (let t = 0; t < 40; t++) {
+        if (Math.random() < T.inside) { const B = big[Math.floor(Math.random() * big.length)]; x = B.x0 + 0.5 + Math.random() * (B.x1 - B.x0 - 1); z = B.z0 + 0.5 + Math.random() * (B.z1 - B.z0 - 1); break; }
+        x = ZX0 + 0.5 + Math.random() * (ZX1 - ZX0 - 1); z = ZZ0 + 0.5 + Math.random() * (ZZ1 - ZZ0 - 1);
+        if (!inBuild(x, z, 0.3) && (T.road || !onRoad(x, z, 0)) && !(T.fight && Math.hypot(x - me.x, z - me.z) < 3)) break;
+      }
+      const c = { T, x, z, vx: 0, vz: 0, a: Math.random() * 6.28, hp: T.hp, sp: ME1 * rnd(...T.sp), sk: rnd(0.9, 1.1), state: 'idle', tick: Math.random() * 0.1, wt: Math.random() * 2, wx: 0, wz: 0, hopT: Math.random(), timer: 0, atkT: 0, lungeT: -1, lx: 0, lz: 0, hurtT: 0, eat: 0, vis: false, gone: false, fx: 0, fz: 0, locked: false };
+      pushOut(c, T.size / 2); critters.push(c);
+    }
+  }
+}
+function nearClear(ax, az, bx, bz) {                  // 두 자리 사이에 벽이 없나 (가까운 벽만 본다)
+  const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz); if (L < 1e-6) return true;
+  return castRay(ax, az, dx / L, dz / L, L, segsNear(ax, az, L).filter((i) => i < NB)) >= L;
+}
+function cFlee(c) {                                   // 나한테서 멀어지는 쪽 — 바로 앞이 벽이면 옆으로
+  const ax = c.x - me.x, az = c.z - me.z, L = Math.hypot(ax, az) || 1, segs = segsNear(c.x, c.z, 0.8), base = Math.atan2(az, ax); let best = -9;
+  for (let k = 0; k < 12; k++) { const a = base + k * Math.PI / 6, dx = Math.cos(a), dz = Math.sin(a), room = castRay(c.x, c.z, dx, dz, 0.6, segs);
+    const sc = (dx * ax + dz * az) / L + (room < 0.3 ? -2 : 0) + Math.random() * 0.05; if (sc > best) { best = sc; c.fx = dx; c.fz = dz; } }
+}
+const cShown = (c) => c.T.st >= stg;                  // 내 단계(1부터 세면 stg + 1)의 바로 아래까지
+function hitCritter(c, dmg) {
+  if (!c || c.gone || c.state === 'dead') return;
+  c.hp -= dmg; c.hurtT = 0.2;
+  if (c.hp <= 0) { if (c.T.fight) { c.state = 'dead'; c.vx = c.vz = 0; c.eat = 0; c.lungeT = -1; } else { c.gone = true; me.gulp = 0.2; } return; }
+  if (c.T.fight) { if (c.hp < c.T.hp * 0.2) { c.state = 'flee'; c.timer = 3; cFlee(c); } else if (c.state !== 'fight') { c.state = 'fight'; c.locked = false; } }
+  else { c.state = 'flee'; c.timer = 2.5; cFlee(c); }
+}
+function stepCritters(dt) {
+  let anyGone = false;
+  for (const c of critters) {
+    if (c.gone) { anyGone = true; continue; }
+    if (c.state === 'dead') continue;
+    const T = c.T, live = cShown(c) && !me.dead, dx = me.x - c.x, dz = me.z - c.z, d = Math.hypot(dx, dz) || 1e-6;
+    if (c.hurtT > 0) c.hurtT -= dt; if (c.atkT > 0) c.atkT -= dt;
+    if ((c.tick -= dt) <= 0) { c.tick += 0.1;
+      const sees = live && d <= C_SEE * c.sk + me.size / 2 && nearClear(c.x, c.z, me.x, me.z);
+      if (T.fight) {
+        if (sees && c.hp < T.hp * 0.2) { c.state = 'flee'; c.timer = 3; cFlee(c); }
+        else if (sees) { if (c.state !== 'fight') { c.state = 'fight'; c.locked = false; c.atkT = Math.max(c.atkT, H_REACT); } }
+        else if (c.state === 'fight') c.state = 'idle';
+      } else if (sees) { c.state = 'flee'; c.timer = 2.5; cFlee(c); }
+    }
+    let wx = 0, wz = 0;
+    if (c.state === 'flee') { wx = c.fx * c.sp; wz = c.fz * c.sp; if ((c.timer -= dt) <= 0) c.state = 'idle'; }
+    else if (c.state === 'fight') {
+      const M = me.size / 2 + T.size / 2 + 0.7 * T.size;
+      if (c.locked && d > M + 0.5 * T.size) c.locked = false;
+      if (!c.locked && d > M) { wx = dx / d * c.sp; wz = dz / d * c.sp; }
+      else { c.locked = true; c.a = Math.atan2(-dx, -dz); if (c.atkT <= 0) { c.lungeT = 0; c.lx = dx / d; c.lz = dz / d; c.atkT = 1 / 1.3; } }
+    } else {
+      if ((c.wt -= dt) <= 0) { if (c.wx || c.wz) { c.wx = c.wz = 0; c.wt = rnd(0.5, 3); } else { const a = Math.random() * 6.28, v = c.sp * (T.skit ? 0.7 : 0.35); c.wx = Math.cos(a) * v; c.wz = Math.sin(a) * v; c.wt = rnd(0.3, T.skit ? 0.9 : 1.6); } }
+      wx = c.wx; wz = c.wz;
+    }
+    if (T.hop && (wx || wz)) { c.hopT = (c.hopT + dt) % 0.52; if (c.hopT < 0.22) { wx *= 2.4; wz *= 2.4; } else wx = wz = 0; }   // 폴짝: 0.22초 뛰고 0.3초 쉰다
+    const k = Math.min(1, dt * 14); c.vx += (wx - c.vx) * k; c.vz += (wz - c.vz) * k;
+    c.x += c.vx * dt; c.z += c.vz * dt;
+    if (Math.hypot(c.vx, c.vz) > c.sp * 0.15) c.a = Math.atan2(-c.vx, -c.vz);
+    if (c.lungeT >= 0) { const b = c.lungeT; c.lungeT += dt; if (b < H_LUNGE_IN && c.lungeT >= H_LUNGE_IN && cShown(c)) hurtMe(T.dmg); if (c.lungeT >= H_LUNGE_IN + H_LUNGE_OUT) c.lungeT = -1; }
+    if (T.fight && live) {                              // 쥐와 나는 몸끼리 부딪힌다
+      const R = (me.size + T.size) * 0.4; if (d < R) { const o = R - d, mm = me.size * me.size, cm = T.size * T.size, kMe = cm / (mm + cm), ux = -dx / d, uz = -dz / d; me.x -= ux * o * kMe; me.z -= uz * o * kMe; c.x += ux * o * (1 - kMe); c.z += uz * o * (1 - kMe); }
+    }
+    pushOut(c, T.size * 0.4); clampMap(c, T.size / 2);
+  }
+  if (anyGone) { for (let i = critters.length - 1; i >= 0; i--) if (critters[i].gone) critters.splice(i, 1); }
+}
+const cQ = new THREE.Quaternion(), cP = new THREE.Vector3(), cS = new THREE.Vector3(), cUp = new THREE.Vector3(0, 1, 0), cM = new THREE.Matrix4(), cC = new THREE.Color();
+function drawCritters() {
+  const R = sightR(camDist), walls = STAGES[stg].walls;
+  for (const k in CT) CT[k].cnt = 0;
+  for (const c of critters) {
+    c.vis = false; if (c.gone || !cShown(c)) continue;
+    const T = c.T, dx = c.x - me.x, dz = c.z - me.z; if (Math.abs(dx) > R + T.size || Math.abs(dz) > R + T.size || Math.hypot(dx, dz) > R + T.size / 2) continue;
+    if (walls && !nearClear(me.x, me.z, c.x, c.z)) continue;
+    c.vis = true; if (T.cnt >= C_MAX) continue;
+    let lk = 0; if (c.lungeT >= 0) lk = 0.35 * T.size * (c.lungeT < H_LUNGE_IN ? c.lungeT / H_LUNGE_IN : Math.max(0, 1 - (c.lungeT - H_LUNGE_IN) / H_LUNGE_OUT));
+    const dead = c.state === 'dead', hop = T.hop && c.hopT < 0.22 && Math.hypot(c.vx, c.vz) > c.sp * 0.3 ? 1 + 0.35 * Math.sin(c.hopT / 0.22 * Math.PI) : 1;
+    const sc = T.size * T.k * hop * (dead ? 1 - 0.6 * c.eat / EAT_T : 1);
+    cM.compose(cP.set(c.x + c.lx * lk, 0.02, c.z + c.lz * lk), cQ.setFromAxisAngle(cUp, c.a + (dead ? 0.5 : 0)), cS.set(sc, 1, sc));
+    if (dead) cC.setHex(0x8a5a5a); else if (c.hurtT > 0) cC.setHex(0xff6a5a); else cC.setHex(0xffffff);
+    T.mesh.setMatrixAt(T.cnt, cM); T.mesh.setColorAt(T.cnt, cC); T.ghost.setMatrixAt(T.cnt, cM); T.ghost.setColorAt(T.cnt, cC); T.cnt++;
+  }
+  for (const k in CT) { const T = CT[k]; for (const m of [T.mesh, T.ghost]) { m.count = T.cnt; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; } }
+}
+// 손을 떼면 알아서 — 1순위: 나한테 덤비는 놈 (거리 상관없이, 가까운 순) · 2순위: 보이는 시체와 사냥감 중 가까운 것
+function pickTarget() {
+  let best = null, bd = Infinity;
+  for (const c of critters) if (c.state === 'fight' && !c.gone && cShown(c)) { const d = Math.hypot(c.x - me.x, c.z - me.z); if (d < bd) { bd = d; best = c; } }
+  if (best) return best;
+  for (const c of critters) if (c.vis && !c.gone) { const d = Math.hypot(c.x - me.x, c.z - me.z); if (d < bd) { bd = d; best = c; } }
+  return best;
+}
+function autoStep(dt) {
+  if ((me.pickT -= dt) <= 0) { me.pickT = 0.1; me.tgt = pickTarget(); }
+  const c = me.tgt; if (!c || c.gone || !cShown(c)) { me.tgt = null; return null; }
+  const dx = c.x - me.x, dz = c.z - me.z, d = Math.hypot(dx, dz) || 1e-6;
+  if (c.state === 'dead') {                            // 시체 — 반쯤 겹치게 올라타서 먹는다 (러닝데드 무는 자리 · 시간)
+    const near = me.size / 2; if (d > near) { const v = Math.min(1, 0.3 + (d - near) / me.size); return { x: dx / d * v, z: dz / d * v, face: [dx, dz] }; }
+    c.eat += dt; me.eatT = 0.12; if (c.eat >= EAT_T) { c.gone = true; me.tgt = null; me.gulp = 0.2; }
+    return { x: 0, z: 0, face: [dx, dz] };
+  }
+  const M = me.size / 2 + c.T.size / 2 + 0.35 * me.size;
+  if (d > M) return { x: dx / d, z: dz / d, face: [dx, dz] };
+  if (me.atkT <= 0 && me.lungeT < 0) { me.lungeT = 0; me.lx = dx / d; me.lz = dz / d; me.lv = c; me.atkT = 1 / 1.3; }
+  return { x: 0, z: 0, face: [dx, dz] };
+}
+
 // ── 미니맵 — 러닝데드 챕터처럼: 동그란 창, 나는 늘 한가운데. 못 가 본 곳 = 새까맣게 · 가 본 곳 = 어둡게 · 지금 보이는 곳 = 밝게. 나 = 빨간 점
 //    비추는 넓이는 카메라처럼 단계에 따라 늘어난다. 누르면 단락 전체를 크게, 다시 누르면 제자리 ──
 const MM_SIDE = 88, MM_CELL = 0.5, MM_LS = 6, MM_RD_VIEW = 50;   // 창 크기(px) · 가 본 곳 기록 칸(칸) · 바탕 그림 배율(px/칸) · 러닝데드 카메라일 때 창이 비추는 넓이(칸)
@@ -591,7 +771,7 @@ mmEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); mmBig = !mmBi
 
 // ── 나 ──
 const [SX, SZ] = spawn();
-const me = { x: SX, z: SZ, vx: 0, vz: 0, size: STAGES[0].size, hp: 100, maxHp: 100, hurtT: 0, dead: false, deadT: 0 };   // w15: 체력 100
+const me = { x: SX, z: SZ, vx: 0, vz: 0, size: STAGES[0].size, hp: 100, maxHp: 100, hurtT: 0, dead: false, deadT: 0, atkT: 0, lungeT: -1, lx: 0, lz: 0, lv: null, tgt: null, pickT: 0, eatT: 0, gulp: 0 };   // w15: 체력 100
 const meG = new THREE.Group();
 const body = new THREE.Mesh(new THREE.CircleGeometry(0.5, 48), new THREE.MeshBasicMaterial({ color: 0x3fb7c4, depthTest: false, transparent: true }));
 const rim = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.5, 48), new THREE.MeshBasicMaterial({ color: 0x14535a, depthTest: false, transparent: true }));
@@ -641,12 +821,12 @@ function setStage(i) {
 }
 setStage(0);
 let camDist = STAGES[0].dist;
-populate();
+populate(); populateCritters();
 // w15: 죽으면 처음부터 — 1단계, 새 자리, 사람들도 새로
 const BODY_COL = new THREE.Color(0x3fb7c4), HURT_COL = new THREE.Color(0xff3b2f);
 function restart() {
   humans.length = 0; for (const b of bangs) if (b) b.visible = false; populate();
-  const [x, z] = spawn(); me.x = x; me.z = z; me.vx = me.vz = 0; me.hp = me.maxHp; me.hurtT = 0; me.dead = false;
+  const [x, z] = spawn(); me.x = x; me.z = z; me.vx = me.vz = 0; me.hp = me.maxHp; me.hurtT = 0; me.dead = false; me.tgt = null; me.lungeT = -1; populateCritters();
   explored.fill(0); mmDirty = true; setStage(0); $('dead').style.display = 'none';
 }
 function drawHp() { $('hpf').style.width = (me.hp / me.maxHp * 100) + '%'; $('hpt').textContent = Math.ceil(me.hp) + ' / ' + me.maxHp; }
@@ -662,6 +842,10 @@ function frame(now) {
   if (keys.a || keys.arrowleft) ix -= 1; if (keys.d || keys.arrowright) ix += 1; if (keys.w || keys.arrowup) iz -= 1; if (keys.s || keys.arrowdown) iz += 1;
   const m = Math.hypot(ix, iz); if (m > 1) { ix /= m; iz /= m; }
   if (me.dead) { ix = iz = 0; if ((me.deadT -= dt) <= 0) restart(); }
+  let face = null;
+  if (m < 0.05 && !me.dead) { const au = autoStep(dt); if (au) { ix = au.x; iz = au.z; face = au.face; } } else me.tgt = null;   // w16: 손을 떼면 알아서 싸우고 · 쫓고 · 먹는다
+  if (me.atkT > 0) me.atkT -= dt; if (me.eatT > 0) me.eatT -= dt; if (me.gulp > 0) me.gulp -= dt;
+  if (me.lungeT >= 0) { const b = me.lungeT; me.lungeT += dt; if (b < H_LUNGE_IN && me.lungeT >= H_LUNGE_IN) hitCritter(me.lv, ME_DMG); if (me.lungeT >= H_LUNGE_IN + H_LUNGE_OUT) me.lungeT = -1; }
   if (me.hurtT > 0) me.hurtT -= dt; body.material.color.copy(BODY_COL).lerp(HURT_COL, Math.max(0, me.hurtT) / 0.25); drawHp();
   const sp = S.speed, a = Math.min(1, dt * 10);
   me.vx += (ix * sp - me.vx) * a; me.vz += (iz * sp - me.vz) * a;
@@ -670,18 +854,21 @@ function frame(now) {
   if (S.walls && !S.under) carHit(me, me.size / 2, true);   // 3~6단계는 차에 막힌다
   clampMap(me, me.size / 2);
   meLayer(S.under && carHit(me, me.size / 2, false));
-  if (Math.hypot(me.vx, me.vz) > sp * 0.2) meG.rotation.y = Math.atan2(-me.vx, -me.vz);
-  meG.position.set(me.x, 0.03, me.z); meG.scale.setScalar(me.size); ghostG.position.copy(meG.position); ghostG.scale.setScalar(me.size);
+  if (face) meG.rotation.y = Math.atan2(-face[0], -face[1]); else if (Math.hypot(me.vx, me.vz) > sp * 0.2) meG.rotation.y = Math.atan2(-me.vx, -me.vz);
+  const mlk = me.lungeT >= 0 ? 0.35 * me.size * (me.lungeT < H_LUNGE_IN ? me.lungeT / H_LUNGE_IN : Math.max(0, 1 - (me.lungeT - H_LUNGE_IN) / H_LUNGE_OUT)) : 0;
+  const mpulse = 1 + (me.eatT > 0 ? 0.08 * Math.sin(now / 45) : 0) + (me.gulp > 0 ? 0.25 * Math.sin(me.gulp / 0.2 * Math.PI) : 0);   // 먹는 중엔 우물우물 · 삼키면 한 번 불룩
+  meG.position.set(me.x + me.lx * mlk, 0.03, me.z + me.lz * mlk); meG.scale.setScalar(me.size * mpulse); ghostG.position.copy(meG.position); ghostG.scale.setScalar(me.size);
   camera.position.set(me.x, 0, me.z).addScaledVector(BACK, camDist);
   updateSight(me.x, me.z, sightR(camDist), S.walls);   // 건물 위로 넘어 다닐 만큼 커지면 벽이 시야를 안 가린다
   fog.scale.setScalar(camDist * 12);
   stepHumans(dt); drawHumans();
+  stepCritters(dt); drawCritters();
   exploreAround(me.x, me.z, sightR(camDist));
   if ((mmT -= dt) <= 0) { mmT = 0.1; drawMinimap(sightR(camDist)); }   // 미니맵은 0.1초마다
   renderer.render(scene, camera);
 }
 $('load').remove();
-window.__w = { hurtMe, restart, meleeD, get meHidden() { return meHidden; }, me, STAGES, setStage, sightR, cars, humans, doors, carHit, ghostG, get mmBig() { return mmBig; }, get camDist() { return camDist; }, map, get stg() { return stg; } };
+window.__w = { critters, holes, CT, hitCritter, joy, nearClear, hurtMe, restart, meleeD, get meHidden() { return meHidden; }, me, STAGES, setStage, sightR, cars, humans, doors, carHit, ghostG, get mmBig() { return mmBig; }, get camDist() { return camDist; }, map, get stg() { return stg; } };
 requestAnimationFrame(frame);
 </script>
 </body>
