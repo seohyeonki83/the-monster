@@ -26,18 +26,23 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 #stages { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); display: flex; justify-content: center; gap: 5px; padding: 0 8px; }
 #stages button { flex: 1; max-width: 38px; height: 38px; border-radius: 10px; border: 1.5px solid #ffffff40; background: #000a; color: #fff; font-size: 15px; font-weight: 800; font-family: inherit; padding: 0; }
 #stages button.on { background: #7be06a; color: #0a1a0c; border-color: #7be06a; }
+#hp { margin-top: 6px; width: 120px; height: 9px; border-radius: 5px; background: #000a; box-shadow: 0 0 0 1px #ffffff55; overflow: hidden; }
+#hpf { height: 100%; width: 100%; background: #e5484d; }
+#hpt { font-size: 12px; font-weight: 700; margin-top: 2px; opacity: .9; }
+#dead { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font-size: 34px; font-weight: 900; color: #ff3b2f; background: #000a; pointer-events: none; text-shadow: 0 2px 6px #000; }
 #load { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 16px; opacity: .8; }
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
-<div id="top"><div><span id="stage"></span><span id="size"></span><span id="ver"></span></div></div>
+<div id="top"><div><span id="stage"></span><span id="size"></span><span id="ver"></span><div id="hp"><div id="hpf"></div></div><div id="hpt"></div></div></div>
+<div id="dead">죽었다</div>
 <canvas id="mm"></canvas>
 <div id="stages"></div>
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w14';
+const VER = 'w15';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -405,7 +410,7 @@ function senseMe(h) {                                 // 0.1초마다 — 나를
   //   w14: 바깥 원 = 알아보는 거리 D (내 시야 반지름의 90%) = 러닝데드의 '시야' → 들어오면 ? (경계: 멈춰 서서 본다)
   //        안쪽 원 = D의 절반 = 러닝데드의 '인지거리' (시야의 절반) → 들어오면 경계 없이 바로 ! 패닉
   //        경계가 경계 시간만큼 이어지면 ! 패닉. 경계 중에 내가 바깥 원 밖으로 나가거나 숨으면 다시 평소로. 패닉 중엔 바깥 원까지 계속 본다
-  const S = STAGES[stg], D = 0.9 * sightR(camDist) * h.sk, inner = D / 2, reach = h.state === 'panic' ? D : inner;
+  const S = STAGES[stg], D = 0.9 * sightR(camDist) * h.sk, inner = D / 2, reach = h.state === 'panic' || h.state === 'fight' ? D : inner;
   const d = Math.hypot(me.x - h.x, me.z - h.z);
   const hid = meHidden;                               // w13: 사물(지금은 차) 밑에 숨어 있으면 아무도 나를 못 본다
   const lineOk = !S.walls || clearLine(h.x, h.z, me.x, me.z);
@@ -413,16 +418,34 @@ function senseMe(h) {                                 // 0.1초마다 — 나를
   h.vis = d <= sightR(camDist) + H_R && lineOk;       // 나에게도 보이는가 (머리 위 표시용)
   const seen = inSight && d <= reach, meSpot = { x: me.x, z: me.z, sp: S.speed };
   if (inSight) { h.seenX = me.x; h.seenZ = me.z; }
+  // w15: 덤비는 사람 — 사람이 보이는 단계(1~6)에서만. 주황·빨강은 패닉 대신 싸움, 노랑은 몸이 닿을 만큼 붙으면 그 자리에서 때린다
+  const fights = HUMAN_STAGE >= stg - 1 && !me.dead, atk = fights && (h.t === 'o' || h.t === 'r');
+  if (h.state === 'fight') { if (!atk || !inSight) enterNormal(h); return; }          // 안 보이면 (숨었거나 벽 뒤·멀어짐) 그만둔다
+  if (h.state === 'guard') { if (!fights || hid || d > meleeD() + H_CLOSE) { enterPanic(h, [meSpot], D); h.notice = 0; } return; }   // 내가 멀어지면 쫓지 않고 놀람 없이 다시 도망
+  if (fights && h.t === 'y' && !hid && lineOk && d <= me.size / 2 + H_R + H_TOUCH) { h.state = 'guard'; h.goal = null; h.atkT = Math.max(H_REACT, h.atkT || 0); return; }
+  if (atk && h.state === 'panic' && seen) { enterFight(h); return; }
   if (h.state === 'panic') {
     if (seen) { h.timer = h.panicLen; h.flee = fleeDir(h, [meSpot], D); }   // 볼 때마다 패닉 시간 처음부터
     else if (nearWallPt(h, inner / 4)) h.flee = fleeDir(h, [{ x: h.seenX, z: h.seenZ, sp: S.speed }], D);   // 벽에 다가가면 마지막에 본 자리와 그 벽을 피해 다시 고른다
-  } else if (seen) enterPanic(h, [meSpot], D);         // 안쪽 원 — 바로 패닉
+  } else if (seen) { if (atk) enterFight(h); else enterPanic(h, [meSpot], D); }   // 안쪽 원 — 바로 패닉 (주황·빨강은 바로 싸움)
   else if (inSight) { if (h.state !== 'alert') enterAlert(h); }   // 바깥 원 — 경계
   else if (h.state === 'alert') enterNormal(h);        // 경계 중에 놓쳤다
 }
 // 경계 시간 — 러닝데드 기본 1.4~2.1초 × 하양·노랑 60% (0.84~1.26초) · 주황·빨강 3분의 1 (0.47~0.7초)
 const H_ALERT_T = [1.4, 2.1], H_ALERT_K = { w: 0.6, y: 0.6, o: 1 / 3, r: 1 / 3 };
 function enterAlert(h) { h.state = 'alert'; h.timer = rnd(...H_ALERT_T) * H_ALERT_K[h.t]; h.goal = null; h.qT = 0; }
+// ── w15: 공격 — 러닝데드 그대로 ──
+//   주황·빨강 (러닝데드 공격형): 나를 보면 경계(짧게) 뒤 ! 하고 뛰는 속도로 쫓아온다. 근접 거리에 붙으면 서서 0.3초 뒤 첫 대, 그 뒤 0.67초마다 한 대.
+//     내가 근접 + 0.5칸 밖으로 벗어나면 다시 쫓는다. 안 보이게 되면 평소로
+//   노랑 (러닝데드 수비형): 보면 도망. 몸이 닿을 만큼 붙으면 그 자리에 서서 때린다 (쫓지 않는다). 내가 멀어지면 다시 도망
+//   때리는 모션: 내 쪽으로 0.1초에 살짝 붙었다가 0.15초에 돌아온다 — 붙는 순간 피해
+//   거리는 러닝데드 값(사람 몸 지름 1칸 기준)을 사람 몸 크기에 맞춰 줄였다: 근접 = 몸 사이 틈 0.7칸
+const H_DMG = { y: 30, o: 50, r: 90 }, H_HIT = 1 / 1.3 / 1.15, H_REACT = 0.3;
+const H_GAP = 0.7 * H_SIZE, H_CLOSE = 0.5 * H_SIZE, H_TOUCH = 0.15 * H_SIZE, H_LUNGE = 0.35 * H_SIZE, H_LUNGE_IN = 0.1, H_LUNGE_OUT = 0.15;
+const meleeD = () => me.size / 2 + H_R + H_GAP;        // 근접 거리 (가운데끼리)
+function enterFight(h) { h.state = 'fight'; h.notice = H_NOTICE; h.goal = null; h.locked = false; h.atkT = Math.max(H_REACT, h.atkT || 0); }
+function strike(h) { const dx = me.x - h.x, dz = me.z - h.z, d = Math.hypot(dx, dz) || 1; h.lungeT = 0; h.lx = dx / d; h.lz = dz / d; }
+function hurtMe(dmg) { if (me.dead) return; me.hp = Math.max(0, me.hp - dmg); me.hurtT = 0.25; if (me.hp <= 0) { me.dead = true; me.deadT = 1.5; $('dead').style.display = 'flex'; } }
 let meHidden = false;
 function stepHumans(dt) {
   clock += dt;
@@ -432,7 +455,17 @@ function stepHumans(dt) {
     if ((h.tick -= dt) <= 0) { h.tick += H_TICK; senseMe(h); }
     if (h.state === 'alert') {                         // 경계 — 멈춰 서서 나를 본다. 시간이 다 되면 패닉
       h.qT += dt;
-      if ((h.timer -= dt) <= 0) enterPanic(h, [{ x: h.seenX, z: h.seenZ, sp: STAGES[stg].speed }], 0.9 * sightR(camDist) * h.sk);
+      if ((h.timer -= dt) <= 0) { if ((h.t === 'o' || h.t === 'r') && HUMAN_STAGE >= stg - 1 && !me.dead) enterFight(h); else enterPanic(h, [{ x: h.seenX, z: h.seenZ, sp: STAGES[stg].speed }], 0.9 * sightR(camDist) * h.sk); }
+    } else if (h.state === 'fight' || h.state === 'guard') {
+      if (h.notice > 0) h.notice -= dt;
+      if (h.atkT > 0) h.atkT -= dt;
+      const dx = me.x - h.x, dz = me.z - h.z, d = Math.hypot(dx, dz) || 1, M = meleeD();
+      if (h.state === 'guard') { if (d <= M && h.atkT <= 0) { strike(h); h.atkT = H_HIT; } }   // 노랑 — 서서 때린다
+      else {
+        if (h.locked && d > M + H_CLOSE) h.locked = false;                                  // 벗어났다 — 다시 쫓는다
+        if (!h.locked && d > M) { const v = H_PANIC * H_PACE[h.t]; wx = dx / d * v; wz = dz / d * v; }
+        else { h.locked = true; if (h.atkT <= 0) { strike(h); h.atkT = H_HIT; } }
+      }
     } else if (h.state === 'panic') {
       if (h.notice > 0) h.notice -= dt;
       wx = h.flee.x * H_PANIC * H_PACE[h.t]; wz = h.flee.z * H_PANIC * H_PACE[h.t];
@@ -449,6 +482,7 @@ function stepHumans(dt) {
     const a = Math.min(1, 20 * dt / Math.max(0.01, Math.hypot(wx - h.vx, wz - h.vz)));   // 가감속 (러닝데드 ACCEL 20)
     h.vx += (wx - h.vx) * a; h.vz += (wz - h.vz) * a;
     h.x += h.vx * dt; h.z += h.vz * dt;
+    if (h.lungeT >= 0) { const b = h.lungeT; h.lungeT += dt; if (b < H_LUNGE_IN && h.lungeT >= H_LUNGE_IN) hurtMe(H_DMG[h.t]); if (h.lungeT >= H_LUNGE_IN + H_LUNGE_OUT) h.lungeT = -1; }
   }
   for (let i = 0; i < humans.length; i++) for (let j = i + 1; j < humans.length; j++) {   // 사람끼리 겹치지 않게
     const p = humans[i], q = humans[j], dx = q.x - p.x, dz = q.z - p.z; if (Math.abs(dx) > 2 * H_BODY || Math.abs(dz) > 2 * H_BODY) continue;
@@ -489,10 +523,11 @@ function drawHumans() {
   const show = HUMAN_STAGE >= stg - 1;                // 내 바로 아래 단계까지만 보인다
   hMesh.visible = show; if (!show) { for (const b of bangs) if (b) b.visible = false; return; }
   const n = Math.min(humans.length, 400);
-  for (let i = 0; i < n; i++) { const h = humans[i]; hMat4.makeScale(H_SIZE, 1, H_SIZE).setPosition(h.x, 0.02, h.z); hMesh.setMatrixAt(i, hMat4); hMesh.setColorAt(i, hCol.setHex(H_COL[h.t])); }
+  for (let i = 0; i < n; i++) { const h = humans[i]; let lk = 0; if (h.lungeT >= 0) lk = H_LUNGE * (h.lungeT < H_LUNGE_IN ? h.lungeT / H_LUNGE_IN : Math.max(0, 1 - (h.lungeT - H_LUNGE_IN) / H_LUNGE_OUT));
+    hMat4.makeScale(H_SIZE, 1, H_SIZE).setPosition(h.x + (lk ? h.lx * lk : 0), 0.02, h.z + (lk ? h.lz * lk : 0)); hMesh.setMatrixAt(i, hMat4); hMesh.setColorAt(i, hCol.setHex(H_COL[h.t])); }
   hMesh.count = n; hMesh.instanceMatrix.needsUpdate = true; if (hMesh.instanceColor) hMesh.instanceColor.needsUpdate = true;
   for (let i = 0; i < n; i++) {
-    const h = humans[i], kind = h.state === 'alert' ? '?' : h.state === 'panic' && h.notice > 0 ? '!' : '';
+    const h = humans[i], kind = h.state === 'alert' ? '?' : (h.state === 'panic' || h.state === 'fight') && h.notice > 0 ? '!' : '';
     if (!kind || !h.vis) { if (bangs[i]) bangs[i].visible = false; continue; }
     const b = bangFor(i), t = kind === '?' ? h.qT : H_NOTICE - h.notice, k = Math.min(1, t / 0.12), sz = H_ICON * (0.6 + 0.4 * (1 - (1 - k) * (1 - k))) * 2;
     if (b.material.map !== ICONS[kind]) { b.material.map = ICONS[kind]; b.material.needsUpdate = true; }
@@ -556,7 +591,7 @@ mmEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); mmBig = !mmBi
 
 // ── 나 ──
 const [SX, SZ] = spawn();
-const me = { x: SX, z: SZ, vx: 0, vz: 0, size: STAGES[0].size };
+const me = { x: SX, z: SZ, vx: 0, vz: 0, size: STAGES[0].size, hp: 100, maxHp: 100, hurtT: 0, dead: false, deadT: 0 };   // w15: 체력 100
 const meG = new THREE.Group();
 const body = new THREE.Mesh(new THREE.CircleGeometry(0.5, 48), new THREE.MeshBasicMaterial({ color: 0x3fb7c4, depthTest: false, transparent: true }));
 const rim = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.5, 48), new THREE.MeshBasicMaterial({ color: 0x14535a, depthTest: false, transparent: true }));
@@ -607,6 +642,14 @@ function setStage(i) {
 setStage(0);
 let camDist = STAGES[0].dist;
 populate();
+// w15: 죽으면 처음부터 — 1단계, 새 자리, 사람들도 새로
+const BODY_COL = new THREE.Color(0x3fb7c4), HURT_COL = new THREE.Color(0xff3b2f);
+function restart() {
+  humans.length = 0; for (const b of bangs) if (b) b.visible = false; populate();
+  const [x, z] = spawn(); me.x = x; me.z = z; me.vx = me.vz = 0; me.hp = me.maxHp; me.hurtT = 0; me.dead = false;
+  explored.fill(0); mmDirty = true; setStage(0); $('dead').style.display = 'none';
+}
+function drawHp() { $('hpf').style.width = (me.hp / me.maxHp * 100) + '%'; $('hpt').textContent = Math.ceil(me.hp) + ' / ' + me.maxHp; }
 
 // ── 돌리기 ──
 let last = performance.now();
@@ -618,6 +661,8 @@ function frame(now) {
   let ix = joy.dx / JR, iz = joy.dy / JR;
   if (keys.a || keys.arrowleft) ix -= 1; if (keys.d || keys.arrowright) ix += 1; if (keys.w || keys.arrowup) iz -= 1; if (keys.s || keys.arrowdown) iz += 1;
   const m = Math.hypot(ix, iz); if (m > 1) { ix /= m; iz /= m; }
+  if (me.dead) { ix = iz = 0; if ((me.deadT -= dt) <= 0) restart(); }
+  if (me.hurtT > 0) me.hurtT -= dt; body.material.color.copy(BODY_COL).lerp(HURT_COL, Math.max(0, me.hurtT) / 0.25); drawHp();
   const sp = S.speed, a = Math.min(1, dt * 10);
   me.vx += (ix * sp - me.vx) * a; me.vz += (iz * sp - me.vz) * a;
   me.x += me.vx * dt; me.z += me.vz * dt;
@@ -636,7 +681,7 @@ function frame(now) {
   renderer.render(scene, camera);
 }
 $('load').remove();
-window.__w = { get meHidden() { return meHidden; }, me, STAGES, setStage, sightR, cars, humans, doors, carHit, ghostG, get mmBig() { return mmBig; }, get camDist() { return camDist; }, map, get stg() { return stg; } };
+window.__w = { hurtMe, restart, meleeD, get meHidden() { return meHidden; }, me, STAGES, setStage, sightR, cars, humans, doors, carHit, ghostG, get mmBig() { return mmBig; }, get camDist() { return camDist; }, map, get stg() { return stg; } };
 requestAnimationFrame(frame);
 </script>
 </body>
