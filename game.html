@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w22';
+const VER = 'w23';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -141,7 +141,7 @@ const floorLayers = [];
     const grid = (n, al) => { g.strokeStyle = `rgba(0,0,0,${al})`; g.lineWidth = 2; for (let i = 0; i < n; i++) { const v = (i + 0.5) * N / n; g.beginPath(); g.moveTo(v, 0); g.lineTo(v, N); g.moveTo(0, v); g.lineTo(N, v); g.stroke(); } };
     draw({ dot, stone, blot, crack, grid });
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set((ZX1 - ZX0) / tile, (ZZ1 - ZZ0) / tile); t.anisotropy = 4;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(ZX1 - ZX0, ZZ1 - ZZ0), new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(ZX1 - ZX0, ZZ1 - ZZ0), new THREE.MeshBasicMaterial({ map: t, transparent: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, opacity: 0, depthTest: false, depthWrite: false }));   // w23: 바닥과 같은 차례(불투명 차례)에 섞어 그린다 — 벽 · 차 · 사람 · 벌레보다 먼저, 바닥에 붙어서
     m.rotation.x = -Math.PI / 2; m.position.set((ZX0 + ZX1) / 2, 0, (ZZ0 + ZZ1) / 2); m.renderOrder = ro++; scene.add(m); floorLayers.push({ m, at });
   };
   const times = (n, f) => { for (let i = 0; i < n; i++) f(); };
