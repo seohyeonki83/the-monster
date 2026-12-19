@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w25';
+const VER = 'w26';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -304,7 +304,7 @@ function updateSight(ox, oz, R, blockByWalls) {
   const segs = [];
   for (let i = 0; i < W.length; i += 4) {           // 반경 안에 걸치는 벽만
     if (!blockByWalls && i < NB) continue;
-    if (i >= NP && stg < 3) continue;               // 쥐구멍 마개는 4단계부터
+    if (i >= NP) continue;                          // w26: 쥐구멍은 늘 보인다 (마개 안 씀)
     const ax = W[i], az = W[i + 1], dx = W[i + 2] - ax, dz = W[i + 3] - az, L2 = dx * dx + dz * dz || 1e-9;
     const t = Math.max(0, Math.min(1, ((ox - ax) * dx + (oz - az) * dz) / L2));
     if (Math.hypot(ox - ax - dx * t, oz - az - dz * t) < R) segs.push(i);
@@ -362,11 +362,14 @@ function outSpot(placed) {                            // 바깥 빈자리 — �
 function addHuman(t, x, z, area, B) {
   const h = { t, x, z, vx: 0, vz: 0, area, B, goal: null, back: false, goalT: 0, gk: 0, gkx: x, gkz: z, timer: Math.random() * 2,
     state: 'normal', sk: 0.9 + Math.random() * 0.2 /* 알아보는 거리 사람마다 ±10% (러닝데드) */, tick: Math.random() * 0.1, notice: 0, flee: { x: 1, z: 0 }, seenX: 0, seenZ: 0, vis: false };
+  h.T = HT; h.hp = h.maxHp = H_HP[h.t]; h.eat = 0; h.gone = false; h.hurtT = 0;
   humans.push(h); return h;
 }
 function roamArea(x, z) { return { x0: x - H_AREA / 2, z0: z - H_AREA / 2, x1: x + H_AREA / 2, z1: z + H_AREA / 2, roam: { ax: x, az: z, R: 7 + Math.random() * 13, next: 0, members: [] } }; }
 const ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 let clock = 0;
+// w26: 내가 4단계부터는 사람도 공격한다 — 사람 체력 (내 공격력 15). 죽으면 시체가 남고, 먹으면 사라진다
+const H_HP = { w: 45, y: 60, o: 90, r: 120 }, HT = { size: 0, human: true, fight: true, key: 'human' }, huntHumans = () => stg >= 3;
 function populate() {
   const K = (ZX1 - ZX0) * (ZZ1 - ZZ0) / 12484.8;       // 러닝데드 큰 맵 구역 넓이에 대한 이 단락 넓이 비율
   const n = (v) => { const f = Math.floor(v); return f + (Math.random() < v - f ? 1 : 0); };
@@ -509,6 +512,7 @@ function enterAlert(h) { h.state = 'alert'; h.timer = rnd(...H_ALERT_T) * H_ALER
 //   거리는 러닝데드 값(사람 몸 지름 1칸 기준)을 사람 몸 크기에 맞춰 줄였다: 근접 = 몸 사이 틈 0.7칸
 const H_DMG = { y: 30, o: 50, r: 90 }, H_HIT = 1 / 1.3 / 1.15, H_REACT = 0.3;
 const H_GAP = 0.7 * H_SIZE, H_CLOSE = 0.5 * H_SIZE, H_TOUCH = 0.15 * H_SIZE, H_LUNGE = 0.35 * H_SIZE, H_LUNGE_IN = 0.1, H_LUNGE_OUT = 0.15;
+HT.size = H_SIZE;
 const meleeD = () => me.size / 2 + H_R + H_GAP;        // 근접 거리 (가운데끼리)
 const brave = (h) => (h.t === 'o' && stg < 4) || (h.t === 'r' && stg < 5);   // w20: 주황은 내가 5단계부터, 빨강은 6단계부터 덤비지 않고 도망간다
 function enterFight(h) { h.state = 'fight'; h.notice = H_NOTICE; h.goal = null; h.locked = false; h.atkT = Math.max(H_REACT, h.atkT || 0); }
@@ -518,8 +522,11 @@ let meHidden = false;
 function stepHumans(dt) {
   clock += dt;
   meHidden = STAGES[stg].under && carHit({ x: me.x, z: me.z }, 1e-3, false);   // 내 몸 가운데가 차 밑에 들어가면 숨은 것
+  for (let i = humans.length - 1; i >= 0; i--) if (humans[i].gone) humans.splice(i, 1);
   for (const h of humans) {
     let wx = 0, wz = 0;
+    if (h.hurtT > 0) h.hurtT -= dt;
+    if (h.state === 'dead') { h.vis = Math.hypot(h.x - me.x, h.z - me.z) <= sightR(camDist) + H_R && clearLine(me.x, me.z, h.x, h.z); continue; }
     if ((h.tick -= dt) <= 0) { h.tick += H_TICK; senseMe(h); }
     if (h.state === 'alert') {                         // 경계 — 멈춰 서서 나를 본다. 시간이 다 되면 패닉
       h.qT += dt;
@@ -553,7 +560,7 @@ function stepHumans(dt) {
     if (h.lungeT >= 0) { const b = h.lungeT; h.lungeT += dt; if (b < H_LUNGE_IN && h.lungeT >= H_LUNGE_IN) hurtMe(H_DMG[h.t]); if (h.lungeT >= H_LUNGE_IN + H_LUNGE_OUT) h.lungeT = -1; }
   }
   for (let i = 0; i < humans.length; i++) for (let j = i + 1; j < humans.length; j++) {   // 사람끼리 겹치지 않게
-    const p = humans[i], q = humans[j], dx = q.x - p.x, dz = q.z - p.z; if (Math.abs(dx) > 2 * H_BODY || Math.abs(dz) > 2 * H_BODY) continue;
+    const p = humans[i], q = humans[j], dx = q.x - p.x, dz = q.z - p.z; if (p.state === 'dead' || q.state === 'dead') continue; if (Math.abs(dx) > 2 * H_BODY || Math.abs(dz) > 2 * H_BODY) continue;
     const d = Math.hypot(dx, dz); if (d >= 2 * H_BODY || d < 1e-6) continue;
     const k = (2 * H_BODY - d) / d / 2; p.x -= dx * k; p.z -= dz * k; q.x += dx * k; q.z += dz * k;
   }
@@ -563,6 +570,7 @@ function stepHumans(dt) {
   if (HUMAN_STAGE >= stg - 1) {
     const mr = me.size / 2, mm = me.size * me.size, hm = H_SIZE * H_SIZE;
     for (const h of humans) {
+      if (h.state === 'dead') continue;
       const dx = h.x - me.x, dz = h.z - me.z, R = mr + H_BODY; if (Math.abs(dx) > R || Math.abs(dz) > R) continue;
       let d = Math.hypot(dx, dz); if (d >= R) continue;
       let ux = dx, uz = dz; if (d < 1e-6) { ux = 1; uz = 0; d = 1e-6; } else { ux /= d; uz /= d; }
@@ -573,13 +581,13 @@ function stepHumans(dt) {
     if (S.walls && !S.under) carHit(me, me.size / 2, true);
     clampMap(me, me.size / 2);
   }
-  for (const h of humans) { pushOut(h, H_BODY); carHit(h, H_BODY, true); clampMap(h, H_R); }
+  for (const h of humans) { if (h.state === 'dead') continue; pushOut(h, H_BODY); carHit(h, H_BODY, true); clampMap(h, H_R); }
 }
 // 그림 — 러닝데드처럼 색 원 하나. 시야 안에서만 보인다 (스텐실 1번 칸 = 지금 보이는 곳)
 const hMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false,
   stencilWrite: true, stencilRef: 1, stencilFuncMask: 1, stencilWriteMask: 0, stencilFunc: THREE.EqualStencilFunc }), 400);
 hMesh.renderOrder = 905; hMesh.frustumCulled = false; scene.add(hMesh);
-const hMat4 = new THREE.Matrix4(), hCol = new THREE.Color();
+const hMat4 = new THREE.Matrix4(), hCol = new THREE.Color(), HURT_C = new THREE.Color(0xff3b2f);
 // 머리 위 빨간 ! — 러닝데드 그림 그대로 (놀란 순간 0.6초, 뜰 때 살짝 튀어나온다)
 const iconTex = (ch, fill) => { const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d');
   g.font = '900 100px system-ui, -apple-system, "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 16; g.strokeStyle = '#1c1c1e'; g.fillStyle = fill;
@@ -592,7 +600,7 @@ function drawHumans() {
   hMesh.visible = show; if (!show) { for (const b of bangs) if (b) b.visible = false; return; }
   const n = Math.min(humans.length, 400);
   for (let i = 0; i < n; i++) { const h = humans[i]; let lk = 0; if (h.lungeT >= 0) lk = H_LUNGE * (h.lungeT < H_LUNGE_IN ? h.lungeT / H_LUNGE_IN : Math.max(0, 1 - (h.lungeT - H_LUNGE_IN) / H_LUNGE_OUT));
-    hMat4.makeScale(H_SIZE, 1, H_SIZE).setPosition(h.x + (lk ? h.lx * lk : 0), 0.02, h.z + (lk ? h.lz * lk : 0)); hMesh.setMatrixAt(i, hMat4); hMesh.setColorAt(i, hCol.setHex(H_COL[h.t])); }
+    { const ds = h.state === 'dead' ? H_SIZE * (1 - 0.6 * h.eat / EAT_T) : H_SIZE; hMat4.makeScale(ds, 1, ds); } hMat4.setPosition(h.x + (lk ? h.lx * lk : 0), 0.02, h.z + (lk ? h.lz * lk : 0)); hMesh.setMatrixAt(i, hMat4); hCol.setHex(H_COL[h.t]); if (h.state === 'dead') hCol.multiplyScalar(0.4); else if (h.hurtT > 0) hCol.lerp(HURT_C, 0.6); hMesh.setColorAt(i, hCol); }
   hMesh.count = n; hMesh.instanceMatrix.needsUpdate = true; if (hMesh.instanceColor) hMesh.instanceColor.needsUpdate = true;
   for (let i = 0; i < n; i++) {
     const h = humans[i], kind = h.state === 'alert' ? '?' : (h.state === 'panic' || h.state === 'fight') && h.notice > 0 ? '!' : '';
@@ -670,10 +678,16 @@ function cFlee(c) {                                   // 나한테서 멀어지�
   for (let k = 0; k < 12; k++) { const a = base + k * Math.PI / 6, dx = Math.cos(a), dz = Math.sin(a), room = castRay(c.x, c.z, dx, dz, 0.6, segs);
     const sc = (dx * ax + dz * az) / L + (room < 0.3 ? -2 : 0) + Math.random() * 0.05; if (sc > best) { best = sc; c.fx = dx; c.fz = dz; } }
 }
-const cShown = (c) => !c.T.bug || stg <= 3;   // w21: 벌레는 4단계까지 (5단계부터 아예 안 보인다)
+const cShown = (c) => c.T.human ? true : !c.T.bug || stg <= 3;   // w21: 벌레는 4단계까지 (5단계부터 아예 안 보인다)
 const cowed = () => stg >= 2;                          // w21: 내가 3단계부터 쥐는 덤비지 않고 도망가고, 한 입에 삼켜진다   // w19: 벌레는 3단계까지만 (4단계부터 아예 안 보인다). 쥐 · 개구리는 지금은 늘 보인다                  // 내 단계(1부터 세면 stg + 1)의 바로 아래까지
 function hitCritter(c, dmg) {
   if (!c || c.gone || c.state === 'dead') return;
+  if (c.T.human) {                                      // 사람
+    c.hp -= dmg; c.hurtT = 0.2;
+    if (c.hp <= 0) { c.state = 'dead'; c.vx = c.vz = 0; c.eat = 0; c.lungeT = -1; c.goal = null; return; }
+    if (c.state === 'normal' || c.state === 'alert' || c.state === 'rest') { if (brave(c)) enterFight(c); else { enterPanic(c, [{ x: me.x, z: me.z, sp: STAGES[stg].speed }], 0.9 * sightR(camDist) * c.sk); } }
+    return;
+  }
   if (c.T.fight && cowed()) { c.gone = true; me.gulp = 0.2; return; }
   c.hp -= dmg; c.hurtT = 0.2;
   if (c.hp <= 0) { if (c.T.fight) { c.state = 'dead'; c.vx = c.vz = 0; c.eat = 0; c.lungeT = -1; } else { c.gone = true; me.gulp = 0.2; } return; }
@@ -741,13 +755,15 @@ function drawCritters() {
 function pickTarget() {
   let best = null, bd = Infinity;
   for (const c of critters) if (c.state === 'fight' && !c.gone && cShown(c)) { const d = Math.hypot(c.x - me.x, c.z - me.z); if (d < bd) { bd = d; best = c; } }
+  if (huntHumans()) for (const h of humans) if ((h.state === 'fight' || h.state === 'guard') && !h.gone) { const d = Math.hypot(h.x - me.x, h.z - me.z); if (d < bd) { bd = d; best = h; } }
   if (best) return best;
+  if (huntHumans()) for (const h of humans) if (h.vis && !h.gone && Math.hypot(h.x - me.x, h.z - me.z) <= sightR(camDist) + H_R) { const d = Math.hypot(h.x - me.x, h.z - me.z); if (d < bd) { bd = d; best = h; } }
   for (const c of critters) if (c.vis && !c.gone) { const d = Math.hypot(c.x - me.x, c.z - me.z); if (d < bd) { bd = d; best = c; } }
   return best;
 }
 function autoStep(dt) {
   if ((me.pickT -= dt) <= 0) { me.pickT = 0.1; me.tgt = pickTarget(); }
-  const c = me.tgt; if (!c || c.gone || !cShown(c)) { me.tgt = null; return null; }
+  const c = me.tgt; if (!c || c.gone || !cShown(c) || (c.T.human && !huntHumans())) { me.tgt = null; return null; }
   const dx = c.x - me.x, dz = c.z - me.z, d = Math.hypot(dx, dz) || 1e-6;
   if (c.state === 'dead') {                            // 시체 — 반쯤 겹치게 올라타서 먹는다 (러닝데드 무는 자리 · 시간)
     const near = me.size / 2; if (d > near) { const v = Math.min(1, 0.3 + (d - near) / me.size); return { x: dx / d * v, z: dz / d * v, face: [dx, dz] }; }
@@ -861,6 +877,7 @@ for (let i = 0; i < 10; i++) {
 }
 function setStage(i) {
   stg = i; const S = STAGES[i];
+  { const nm = 100 * (i + 1); me.hp = Math.max(1, Math.min(nm, me.hp + nm - me.maxHp)); me.maxHp = nm; }   // w26: 단계마다 체력 +100 (1단계 100 → 10단계 1000)
   [...$('stages').children].forEach((b, k) => b.classList.toggle('on', k === i));
   $('stage').textContent = (i + 1) + '단계 · ' + S.nm; $('size').textContent = '몸 폭 ' + fmt(S.size);
 }
@@ -871,7 +888,7 @@ populate(); populateCritters();
 const BODY_COL = new THREE.Color(0x3fb7c4), HURT_COL = new THREE.Color(0xff3b2f);
 function restart() {
   humans.length = 0; for (const b of bangs) if (b) b.visible = false; populate();
-  const [x, z] = spawn(); me.x = x; me.z = z; me.vx = me.vz = 0; me.hp = me.maxHp; me.hurtT = 0; me.dead = false; me.tgt = null; me.lungeT = -1; populateCritters();
+  const [x, z] = spawn(); me.x = x; me.z = z; me.vx = me.vz = 0; me.maxHp = 100; me.hp = 100; me.hurtT = 0; me.dead = false; me.tgt = null; me.lungeT = -1; populateCritters();
   explored.fill(0); mmDirty = true; setStage(0); $('dead').style.display = 'none';
 }
 function drawHp() { $('hpf').style.width = (me.hp / me.maxHp * 100) + '%'; $('hpt').textContent = Math.ceil(me.hp) + ' / ' + me.maxHp; }
@@ -906,7 +923,7 @@ function frame(now) {
   camera.position.set(me.x, 0, me.z).addScaledVector(BACK, camDist);
   updateSight(me.x, me.z, sightR(camDist), S.walls);   // 건물 위로 넘어 다닐 만큼 커지면 벽이 시야를 안 가린다
   fog.scale.setScalar(camDist * 12);
-  drawFloor(); holeCover.visible = stg >= 3;
+  drawFloor();
   stepHumans(dt); drawHumans();
   stepCritters(dt); drawCritters();
   exploreAround(me.x, me.z, sightR(camDist));
