@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w23';
+const VER = 'w24';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -147,13 +147,13 @@ const floorLayers = [];
   const times = (n, f) => { for (let i = 0; i < n; i++) f(); };
   make(0.9, 1.5, (d) => { times(1400, () => d.dot(0.7, 2.2, 0.18, 0.5)); times(46, () => d.stone(4, 11)); times(3, () => d.crack(160, 1.5, 0.3)); });
   make(2.8, 3.5, (d) => { times(500, () => d.dot(0.8, 2, 0.15, 0.4)); times(70, () => d.stone(3, 9)); times(7, () => d.crack(220, 2, 0.35)); times(6, () => d.blot(30, 60, 0.12)); });
-  make(8, 5.5, (d) => { d.grid(4, 0.16); times(14, () => d.blot(30, 85, 0.2)); times(6, () => d.crack(300, 2.5, 0.32)); times(160, () => d.dot(1, 2.5, 0.15, 0.35)); });
-  make(24, 7.5, (d) => { times(12, () => d.blot(50, 130, 0.2)); times(4, () => d.crack(380, 3, 0.25)); });
+  make(8, 5.5, (d) => { times(14, () => d.blot(30, 85, 0.2)); /* w24: 5단계부터는 줄(금 · 줄눈) 없음 */ times(160, () => d.dot(1, 2.5, 0.15, 0.35)); });
+  make(24, 7.5, (d) => { times(12, () => d.blot(50, 130, 0.2)); });
   make(66, 9.5, (d) => { times(9, () => d.blot(70, 170, 0.2)); });
 }
 function drawFloor() {                                // 카메라 거리로 '지금 몇 단계쯤인가'를 재서 (단계 사이도 부드럽게) 가까운 무늬만 켠다
   const sN = 1 + Math.log(camDist / STAGES[0].dist) / Math.log(STAGES[1].dist / STAGES[0].dist);
-  for (const L of floorLayers) { const o = Math.max(0, 1 - Math.abs(sN - L.at) / 1.6); L.m.material.opacity = o; L.m.visible = o > 0.01; }
+  for (const L of floorLayers) { const o = Math.max(0, 1 - Math.abs(sN - L.at) / 1.5); L.m.material.opacity = o; L.m.visible = o > 0.01; }
 }
 // 벽 선분 [x0, z0, x1, z1] — 건물 벽 + 맵 끝
 const W = [];
