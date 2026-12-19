@@ -42,7 +42,7 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
 <div id="load">맵 불러오는 중…</div>
 <script type="module">
 import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const VER = 'w24';
+const VER = 'w25';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VER;
 
@@ -160,6 +160,8 @@ const W = [];
 for (const B of builds) for (const w of B.walls) W.push(...w);
 const NB = W.length;                                  // 여기까지가 건물 벽 (그림·시야)
 W.push(ZX0, ZZ0, ZX1, ZZ0, ZX1, ZZ0, ZX1, ZZ1, ZX1, ZZ1, ZX0, ZZ1, ZX0, ZZ1, ZX0, ZZ0);   // 맵 끝
+const NP = W.length;                                  // w25: 여기부터는 쥐구멍 마개 — 4단계부터 시야를 막는 데만 쓴다 (몸은 안 막는다)
+for (const h of holes) W.push(h.x - (h.alongX ? HOLE / 2 : 0), h.z - (h.alongX ? 0 : HOLE / 2), h.x + (h.alongX ? HOLE / 2 : 0), h.z + (h.alongX ? 0 : HOLE / 2));
 { // 벽 그림 — 러닝데드처럼 두께 0.25의 검은 띠 (모서리는 반 두께만큼 늘려 이음매를 메운다)
   const pos = [];
   for (let i = 0; i < NB; i += 4) {
@@ -172,6 +174,10 @@ W.push(ZX0, ZZ0, ZX1, ZZ0, ZX1, ZZ0, ZX1, ZZ1, ZX1, ZZ1, ZX0, ZZ1, ZX0, ZZ1, ZX0
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x111111, side: THREE.DoubleSide, depthTest: false, depthWrite: false })); m.renderOrder = ro++; m.frustumCulled = false; scene.add(m);
 }
 for (const h of holes) { const a = (HOLE - WALL) / 2, b = WALL / 2; rect(h.x - (h.alongX ? a : b), h.z - (h.alongX ? b : a), h.x + (h.alongX ? a : b), h.z + (h.alongX ? b : a), 0x4a3b2c); }   // 쥐구멍 바닥 (어두운 흙빛)
+// w25: 4단계부터는 쥐구멍이 아예 안 보인다 — 구멍 자리를 벽 색으로 덮는다
+const holeCover = new THREE.Group(); holeCover.visible = false; scene.add(holeCover);
+for (const h of holes) { const a = HOLE / 2, b = WALL / 2, m = new THREE.Mesh(new THREE.PlaneGeometry(h.alongX ? HOLE : WALL, h.alongX ? WALL : HOLE), new THREE.MeshBasicMaterial({ color: 0x111111, depthTest: false, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.set(h.x, 0, h.z); m.renderOrder = ro; holeCover.add(m); }
+ro++;
 // 문 — 러닝데드처럼 처음엔 전부 잠긴 문: 문 자리를 막는 검은 덩어리 (벽 두께의 2.2배). 정문 + 쪽문.
 //   지금은 부술 수 없다 — 나중에 부수면 그 자리 벽 선분(seg)을 빼서 드나드는 문이 된다
 const doors = [];
@@ -298,6 +304,7 @@ function updateSight(ox, oz, R, blockByWalls) {
   const segs = [];
   for (let i = 0; i < W.length; i += 4) {           // 반경 안에 걸치는 벽만
     if (!blockByWalls && i < NB) continue;
+    if (i >= NP && stg < 3) continue;               // 쥐구멍 마개는 4단계부터
     const ax = W[i], az = W[i + 1], dx = W[i + 2] - ax, dz = W[i + 3] - az, L2 = dx * dx + dz * dz || 1e-9;
     const t = Math.max(0, Math.min(1, ((ox - ax) * dx + (oz - az) * dz) / L2));
     if (Math.hypot(ox - ax - dx * t, oz - az - dz * t) < R) segs.push(i);
@@ -899,7 +906,7 @@ function frame(now) {
   camera.position.set(me.x, 0, me.z).addScaledVector(BACK, camDist);
   updateSight(me.x, me.z, sightR(camDist), S.walls);   // 건물 위로 넘어 다닐 만큼 커지면 벽이 시야를 안 가린다
   fog.scale.setScalar(camDist * 12);
-  drawFloor();
+  drawFloor(); holeCover.visible = stg >= 3;
   stepHumans(dt); drawHumans();
   stepCritters(dt); drawCritters();
   exploreAround(me.x, me.z, sightR(camDist));
